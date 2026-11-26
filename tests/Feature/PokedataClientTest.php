@@ -12,34 +12,6 @@ use Illuminate\Support\Sleep;
  * PokedataClient, the first EventSource (M10): one request, the TCG filter from
  * docs/pokedata.md, and the mapping to ImportedEvent. Every response is faked.
  */
-const POKEDATA_ENDPOINT = 'https://pokedata.ovh/events/api/_tcg/_country/PT';
-
-/**
- * One pokedata event with only the fields the importer reads.
- *
- * @param  array<string, string>  $overrides
- * @return array<string, string>
- */
-function pokedataRow(array $overrides = []): array
-{
-    return [
-        'guid' => '11111111-2222-3333-4444-555555555555',
-        'type' => 'nonpremier TCG',
-        'name' => '',
-        'when' => '2026-12-05 15:00:00',
-        'pokemon_url' => 'https://www.pokemon.com/us/pokemon-trainer-club/play-pokemon-tournaments//',
-        'shop' => 'DECKOUT',
-        'street_address' => 'R. JOÃO PIRES PINTO 39, 8135, PORTUGAL',
-        'city' => 'Almancil',
-        'league' => '26062297',
-        'state' => 'Faro',
-        'latitude' => '37.0746',
-        'longitude' => '-7.97926',
-        'cost' => '',
-        ...$overrides,
-    ];
-}
-
 /**
  * @return list<ImportedEvent>
  */

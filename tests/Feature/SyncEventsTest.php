@@ -1,0 +1,128 @@
+<?php
+
+use App\Actions\SyncEvents;
+use App\Contracts\EventSource;
+use App\Data\Import\ImportedEvent;
+use App\Enums\EventSourceKey;
+use App\Enums\EventStatus;
+use App\Enums\EventType;
+use App\Models\Event;
+use App\Models\ImportRun;
+use App\Models\Shop;
+use Carbon\CarbonImmutable;
+
+/*
+ * The nightly sync (M10, architecture.md "Event import"). It reads whichever
+ * EventSource is bound; these tests use pokedata with a saved response, except
+ * the last, which proves any source works.
+ */
+
+it('creates every event and its shop once, and records the run', function () {
+    $this->freezeTime();
+    fakePokedata(pokedataFixture());
+
+    $report = app(SyncEvents::class)->handle();
+
+    expect($report)->created->toBe(816)->updated->toBe(0)->unchanged->toBe(0)->flagged->toBe(0)
+        ->and(Event::count())->toBe(816)
+        ->and(Event::where('source', EventSourceKey::Pokedata)->where('status', EventStatus::Listed)->count())->toBe(816)
+        ->and(Shop::count())->toBe(39); // 39 leagues; Templars twice for now (pokedata.md, Shop; Slice 11)
+
+    // Templars Arena, Tuesday 1 Dec 19:00 Lisbon, which is 19:00 UTC in winter.
+    $event = Event::firstWhere('official_guid', '0d1855b0-3bc3-4141-aee9-ce86601af4cf');
+    expect($event)
+        ->type->toBe(EventType::Casual)
+        ->title->toBe('Liga Pokémon TCG Semanal Competitive')
+        ->display_id->toBe('26-12-000699')
+        ->cost_cents->toBe(500)
+        ->and($event->starts_at->toDateTimeString())->toBe('2026-12-01 19:00:00')
+        ->and($event->ends_at->toDateTimeString())->toBe('2026-12-01 21:00:00') // casual: 2 hours
+        ->and($event->last_seen_at?->toDateTimeString())->toBe(now()->toDateTimeString()) // stored to the second
+        ->and($event->shop)
+        ->name->toBe('TEMPLARS ARENA LISBOA')
+        ->league_id->toBe('6243605')
+        ->district->toBe('Lisboa')
+        ->latitude->toBe(38.7509)
+        ->longitude->toBe(-9.31553);
+
+    expect(ImportRun::sole())
+        ->source->toBe('pokedata')
+        ->status->toBe('ok')
+        ->events_created->toBe(816)
+        ->events_updated->toBe(0)
+        ->events_unchanged->toBe(0);
+});
+
+it('creates and updates nothing on a second run', function () {
+    fakePokedata(pokedataFixture());
+
+    app(SyncEvents::class)->handle();
+    $second = app(SyncEvents::class)->handle();
+
+    expect($second)->created->toBe(0)->updated->toBe(0)->unchanged->toBe(816)
+        ->and(Event::count())->toBe(816)
+        ->and(Shop::count())->toBe(39)
+        ->and(ImportRun::latest('id')->first())
+        ->events_created->toBe(0)
+        ->events_updated->toBe(0)
+        ->events_unchanged->toBe(816);
+});
+
+it('adopts a shop already known by name and city, filling only what it lacks', function () {
+    $shop = Shop::factory()->create([
+        'name' => 'DECKOUT',
+        'city' => 'Almancil',
+        'official_name_key' => 'deckout|almancil',
+        'address' => 'Address typed by an admin',
+        'district' => null,
+        'league_id' => null,
+    ]);
+    fakePokedata([pokedataRow(['shop' => 'DECKOUT', 'city' => 'Almancil', 'league' => '26062297', 'state' => 'Faro'])]);
+
+    app(SyncEvents::class)->handle();
+
+    expect(Shop::count())->toBe(1)
+        ->and(Event::sole()->shop_id)->toBe($shop->id)
+        ->and($shop->fresh())
+        ->league_id->toBe('26062297')
+        ->district->toBe('Faro')
+        ->address->toBe('Address typed by an admin');
+});
+
+it('works with any event source, not only pokedata', function () {
+    app()->instance(EventSource::class, new class implements EventSource
+    {
+        public function key(): EventSourceKey
+        {
+            return EventSourceKey::Pokedata;
+        }
+
+        public function upcoming(): array
+        {
+            return [new ImportedEvent(
+                guid: 'another-source-0001',
+                type: EventType::Cup,
+                title: 'Spring Cup',
+                startsAt: CarbonImmutable::parse('2027-04-10 09:00', 'UTC'),
+                officialUrl: null,
+                displayId: null,
+                shopName: 'Carta Alta',
+                shopAddress: 'Rua Central 1, Porto',
+                city: 'Porto',
+                leagueId: '1234',
+                costCents: 1500,
+                district: 'Porto',
+                latitude: null,
+                longitude: null,
+            )];
+        }
+    });
+
+    app(SyncEvents::class)->handle();
+
+    expect(Event::sole())
+        ->official_guid->toBe('another-source-0001')
+        ->type->toBe(EventType::Cup)
+        ->cost_cents->toBe(1500)
+        ->and(Event::sole()->shop->name)->toBe('Carta Alta');
+});

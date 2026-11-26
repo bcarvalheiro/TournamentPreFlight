@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
  * @property string $name
  * @property string|null $address
  * @property string $city
+ * @property string|null $league_id the organiser's league ID from the import: a clue, not unique (M10)
  * @property string|null $district
  * @property float|null $latitude
  * @property float|null $longitude
@@ -23,7 +24,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['name', 'address', 'city', 'district', 'latitude', 'longitude', 'official_name_key'])]
+#[Fillable(['name', 'address', 'city', 'league_id', 'district', 'latitude', 'longitude', 'official_name_key'])]
 class Shop extends Model
 {
     /** @use HasFactory<ShopFactory> */

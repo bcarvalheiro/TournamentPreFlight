@@ -24,6 +24,7 @@ class ShopFactory extends Factory
             'name' => $name,
             'address' => fake()->streetAddress(),
             'city' => $city,
+            'league_id' => null,
             'district' => null,
             'latitude' => null,
             'longitude' => null,
