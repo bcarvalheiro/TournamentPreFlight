@@ -131,6 +131,9 @@ No error response was produced: invalid filters return `200` with `[]` instead o
 | `shopAddress` | `street_address` | `ESTR. DE SÃO LUÍS 70, 8000-123 FARO, PORTUGAL` | Free text, format varies |
 | `city` | `city` | `Faro` | Without accents (`Portimao`, `Loule`) |
 | `leagueId` | `league` | `26062297` | The organiser's league ID; stable where shop names vary. Kept for shop matching, decided later (M04/M10) |
+| `costCents` | `cost` | `5€` → 500 | Free text read as euro cents: `5€`, `6.5`, `6,5`, `7 euros`, `5 EUR`, `€10` (decimals with `.` or `,`). Anything else (`grátis`, `5 a 10€`) and empty give `null`, never a guess. All 82 costs on kept events read on 18 Nov 2026 (M10) |
+| `district` | `state` | `Setubal` → `Setúbal` | One of the 18 districts, Madeira or Açores, accents restored; English `Lisbon`/`Azores` too. An unknown value gives `null`. All 13 states on 18 Nov 2026 known (M10) |
+| `latitude`, `longitude` | `latitude`, `longitude` | `37.0746` | Strings cast to numbers; empty gives `null`, never 0 (M10) |
 
 **Missing, and what we do instead**
 
@@ -154,12 +157,12 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 | `shop` | 850 | `DECKOUT` | yes |
 | `street_address` | 850 | `R. JOÃO PIRES PINTO 39 1º ANDAR, 8135, PORTUGAL` | yes |
 | `city` | 850 | `Almancil` | yes |
-| `state` | 850 | `Faro` | no. District; not standardised |
+| `state` | 850 | `Faro` | yes, district (accents restored; not standardised) |
 | `country_code` | 850 | `PT` | no, always `PT` (we ask for it) |
-| `latitude`, `longitude` | 850 | `37.0746`, `-7.97926` | no (see Time) |
+| `latitude`, `longitude` | 850 | `37.0746`, `-7.97926` | yes, the shop's map (M09) |
 | `league` | 850 | `26062297` | yes, leagueId |
 | `date_added` | 850 | `2026-08-23` | no. When pokedata first saw the event |
-| `cost` | 91 | `5€`, `6.5`, `7 euros`, `6,5`, `€10` | no. Free text, not used |
+| `cost` | 91 | `5€`, `6.5`, `7 euros`, `6,5`, `€10` | yes, costCents (free text parsed) |
 | `totalPlayers`, `TCaccounts`, `juniors`, `seniors`, `masters` | always `"0"` | `0` | no |
 | `postal_code`, `status`, `category`, `tournament_date`, `tournament_completed`, `Event_website`, `Third_party_registration_website` | always empty | | no |
 

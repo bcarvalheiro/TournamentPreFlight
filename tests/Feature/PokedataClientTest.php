@@ -31,6 +31,10 @@ function pokedataRow(array $overrides = []): array
         'street_address' => 'R. JOÃO PIRES PINTO 39, 8135, PORTUGAL',
         'city' => 'Almancil',
         'league' => '26062297',
+        'state' => 'Faro',
+        'latitude' => '37.0746',
+        'longitude' => '-7.97926',
+        'cost' => '',
         ...$overrides,
     ];
 }
@@ -116,3 +120,57 @@ it('throws when pokedata answers with an error', function () {
 
     upcomingFromPokedata();
 })->throws(RequestException::class);
+
+it('reads the entry fee as cents, and an unreadable one as unknown', function (string $cost, ?int $cents) {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow(['cost' => $cost])])]);
+
+    expect(upcomingFromPokedata()[0]->costCents)->toBe($cents);
+})->with([
+    'euro sign after' => ['5€', 500],
+    'decimal point' => ['6.5', 650],
+    'decimal comma' => ['6,5', 650],
+    'two decimals' => ['7.50', 750],
+    'word euros' => ['7 euros', 700],
+    'EUR' => ['5 EUR', 500],
+    'euro sign before' => ['€10', 1000],
+    'free' => ['0', 0],
+    'empty' => ['', null],
+    'words' => ['grátis', null],
+    'a range' => ['5 a 10€', null],
+]);
+
+it('restores the district\'s accents, and leaves an unknown one empty', function (string $state, ?string $district) {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow(['state' => $state])])]);
+
+    expect(upcomingFromPokedata()[0]->district)->toBe($district);
+})->with([
+    'Setúbal' => ['Setubal', 'Setúbal'],
+    'Santarém' => ['Santarem', 'Santarém'],
+    'Évora' => ['Evora', 'Évora'],
+    'already accented' => ['Bragança', 'Bragança'],
+    'English name' => ['Lisbon', 'Lisboa'],
+    'unknown' => ['Nowhere', null],
+]);
+
+it('reads the coordinates as numbers, and empty ones as missing', function () {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([
+        pokedataRow(),
+        pokedataRow(['latitude' => '', 'longitude' => '']),
+    ])]);
+
+    [$withCoordinates, $without] = upcomingFromPokedata();
+
+    expect($withCoordinates)->latitude->toBe(37.0746)->longitude->toBe(-7.97926)
+        ->and($without)->latitude->toBeNull()->longitude->toBeNull();
+});
+
+it('reads every district and entry fee in the real response', function () {
+    Http::fake([POKEDATA_ENDPOINT => Http::response(
+        file_get_contents(base_path('tests/Fixtures/pokedata/pt-tcg-upcoming-2026-11-18.json')),
+    )]);
+
+    $events = collect(upcomingFromPokedata());
+
+    expect($events->whereNull('district'))->toBeEmpty()
+        ->and($events->whereNotNull('costCents'))->toHaveCount(82); // 91 costs in all, 82 on the TCG events kept
+});

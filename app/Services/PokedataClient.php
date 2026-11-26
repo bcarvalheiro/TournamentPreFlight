@@ -101,11 +101,32 @@ final class PokedataClient implements EventSource
             shopAddress: $row['street_address'],
             city: $row['city'],
             leagueId: $row['league'],
-            costCents: $this->costCentsOf($row['cost'] ?? ""),
-            district: self::DISTRICTS[Str::lower(Str::ascii(trim($row['state'] ?? "")))] ?? "",
-            latitude: $this->coordinateOf($row['latitude'] ?? ""),
-            longitude: $this->coordinateOf($row['longitude'] ?? ""),
+            costCents: $this->costCentsOf($row['cost'] ?? ''),
+            district: self::DISTRICTS[Str::lower(Str::ascii(trim($row['state'] ?? '')))] ?? null,
+            latitude: $this->coordinateOf($row['latitude'] ?? ''),
+            longitude: $this->coordinateOf($row['longitude'] ?? ''),
         );
+    }
+
+    /**
+     * The free-text entry fee in euro cents: "5€", "6.5", "6,5", "7 euros", "5 EUR",
+     * "€10". Anything else ("grátis", "5 a 10€") is unknown, never a guess.
+     */
+    private function costCentsOf(string $cost): ?int
+    {
+        if (preg_match('/^€?\s*(\d+)(?:[.,](\d{1,2}))?\s*(?:€|eur|euros?)?$/iu', trim($cost), $match) !== 1) {
+            return null;
+        }
+
+        return (int) $match[1] * 100 + (int) str_pad($match[2] ?? '0', 2, '0');
+    }
+
+    /**
+     * pokedata sends coordinates as strings; an empty one is missing, not 0.
+     */
+    private function coordinateOf(string $value): ?float
+    {
+        return is_numeric($value) ? (float) $value : null;
     }
 
     /**
