@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Contracts\EventSource;
+use App\Services\PokedataClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +20,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // The nightly sync's source (M10). Another source: implement EventSource, change this line.
+        $this->app->bind(EventSource::class, PokedataClient::class);
     }
 
     /**

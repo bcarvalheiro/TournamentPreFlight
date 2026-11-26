@@ -16,7 +16,7 @@
 
 ## Code layout
 
-Laravel defaults first, plus Actions and Services. KISS: no domain or module folders, no repositories, no interface until there are two implementations. Anything outside this layout needs Bruno's approval and a line in `decisions.md`.
+Laravel defaults first, plus Actions and Services. KISS: no domain or module folders, no repositories, no interface until there are two implementations, except `EventSource` (Bruno, 26 Nov: the import source must be replaceable). Anything outside this layout needs Bruno's approval and a line in `decisions.md`.
 
 ```
 app/
@@ -29,8 +29,9 @@ app/
   Actions/            one class per operation that changes state, one public `handle()` method; called from
                       controllers, jobs and commands: SignInWithSocialAccount, CreateUserFromSocialIdentity, RevokeUnprovenAccess, SetAttendance, CreatePlayerProfile,
                       UpdatePlayerProfile, ApproveSubmission, SyncEvents
+  Contracts/          interfaces, only where Bruno approved one: EventSource (the import's source)
   Services/           talks to the outside world, or logic several Actions reuse, with no state of its own:
-                      PokedataClient
+                      PokedataClient (implements EventSource)
   Data/Public/        the ONLY shapes sent to other players: EventCardData, EventPageData, ShopFilterData
   Data/Private/       shapes sent only to the account that owns the data (never to other players):
                       OwnProfileData, OwnAttendanceData
@@ -195,11 +196,11 @@ Computed with `withCount` on attendances. No denormalised counter in v1. If the 
 
 ## Event import
 
-There is one source, so there is no source interface (KISS; add one only when a second source exists). Player-submitted events do not go through the import.
+The sync reads from an `EventSource` (`app/Contracts/EventSource.php`): `key(): EventSourceKey` says which source it is (written to `events.source` and `import_runs.source`), and `upcoming(): list<ImportedEvent>` returns every upcoming TCG event in Portugal, or throws when the source cannot be read. `AppServiceProvider` binds it to `PokedataClient`, today's only source; replacing pokedata means a new class that maps its own format to `ImportedEvent` and a change to that one binding. `SyncEvents` knows only the contract. Player-submitted events do not go through the import.
 
-`PokedataClient` (service) has one public method, `upcoming(): list<ImportedEvent>`. It uses Laravel's HTTP client with `->throw()`, so a failed request raises an exception, and maps the real response (fields recorded in the M03 spike in `docs/pokedata.md`) to `ImportedEvent`. It requests `_tcg/_country/PT` and keeps only `nonpremier TCG`, or `League Challenge`/`League Cup` with `product: tcg` (a bare `_tcg` also returns VG and GO events; filter contract in `docs/pokedata.md`); every other type is dropped, so prereleases join the filter once their pokedata `type` is known. Tests use `Http::fake()` with the fixtures.
+`PokedataClient` (service, implements `EventSource`) reads `services.pokedata.url`. It uses Laravel's HTTP client with `->throw()`, so a failed request raises an exception, and maps the real response (fields recorded in the M03 spike in `docs/pokedata.md`) to `ImportedEvent`. It requests `_tcg/_country/PT` and keeps only `nonpremier TCG`, or `League Challenge`/`League Cup` with `product: tcg` (a bare `_tcg` also returns VG and GO events; filter contract in `docs/pokedata.md`); every other type is dropped, so prereleases join the filter once their pokedata `type` is known. Tests use `Http::fake()` with the fixtures.
 
-`ImportedEvent` is a plain readonly object: guid, officialUrl (nullable), displayId (nullable), type, title (nullable), startsAt (UTC CarbonImmutable), shopName, shopAddress, city, leagueId. No end time: pokedata has none.
+`ImportedEvent` is a plain readonly object in no source's format: guid, officialUrl (nullable), displayId (nullable), type, title (nullable), startsAt (UTC CarbonImmutable), shopName, shopAddress, city, leagueId. No end time: pokedata has none.
 
 `SyncEvents` (action), run by `php artisan events:sync {--dry-run}` and scheduled nightly at 03:30 Lisbon:
 

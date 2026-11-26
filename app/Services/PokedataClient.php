@@ -1,0 +1,137 @@
+<?php
+
+namespace App\Services;
+
+use App\Contracts\EventSource;
+use App\Data\Import\ImportedEvent;
+use App\Enums\EventSourceKey;
+use App\Enums\EventType;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use UnexpectedValueException;
+
+/**
+ * Reads pokedata.ovh (request and filter contracts in docs/pokedata.md).
+ */
+final class PokedataClient implements EventSource
+{
+    /**
+     * Portugal's 18 districts, Madeira and Açores, keyed by the unaccented
+     * lower-case name; pokedata's `state` drops accents and is not standardised.
+     */
+    private const array DISTRICTS = [
+        'aveiro' => 'Aveiro',
+        'beja' => 'Beja',
+        'braga' => 'Braga',
+        'braganca' => 'Bragança',
+        'castelo branco' => 'Castelo Branco',
+        'coimbra' => 'Coimbra',
+        'evora' => 'Évora',
+        'faro' => 'Faro',
+        'guarda' => 'Guarda',
+        'leiria' => 'Leiria',
+        'lisboa' => 'Lisboa',
+        'portalegre' => 'Portalegre',
+        'porto' => 'Porto',
+        'santarem' => 'Santarém',
+        'setubal' => 'Setúbal',
+        'viana do castelo' => 'Viana do Castelo',
+        'vila real' => 'Vila Real',
+        'viseu' => 'Viseu',
+        'madeira' => 'Madeira',
+        'acores' => 'Açores',
+        // English names, seen on the pokedata website (docs/pokedata.md, Oddities)
+        'lisbon' => 'Lisboa',
+        'azores' => 'Açores',
+    ];
+
+    public function key(): EventSourceKey
+    {
+        return EventSourceKey::Pokedata;
+    }
+
+    /**
+     * One request for every Portuguese event ahead. A bare `_tcg` still returns
+     * video game and GO events, so the response is filtered here.
+     *
+     * @return list<ImportedEvent>
+     */
+    public function upcoming(): array
+    {
+        /** @var list<array<string, string>> $rows */
+        $rows = Http::acceptJson()
+            ->timeout(10)
+            ->retry(2, 500)
+            ->get(config('services.pokedata.url').'/_tcg/_country/PT')
+            ->throw()
+            ->json();
+
+        if (! is_array($rows)) {
+            throw new UnexpectedValueException('Expected an array of rows from pokedata, got: '.get_debug_type($rows));
+        }
+
+        // array_values keeps it a list once the dropped (null) rows are filtered out.
+        return array_values(array_filter(
+            array_map(fn (array $row): ?ImportedEvent => $this->toImportedEvent($row), $rows),
+        ));
+    }
+
+    /**
+     * @param  array<string, string>  $row
+     */
+    private function toImportedEvent(array $row): ?ImportedEvent
+    {
+        $type = $this->typeOf($row);
+
+        if ($type === null) {
+            return null;
+        }
+
+        $displayId = $this->displayIdOf($row['pokemon_url']);
+
+        return new ImportedEvent(
+            guid: $row['guid'],
+            type: $type,
+            title: $row['name'] !== '' ? $row['name'] : null,
+            startsAt: CarbonImmutable::createFromFormat('Y-m-d H:i:s', $row['when'], 'Europe/Lisbon')->utc(),
+            officialUrl: $displayId !== null ? $row['pokemon_url'] : null,
+            displayId: $displayId,
+            shopName: $row['shop'],
+            shopAddress: $row['street_address'],
+            city: $row['city'],
+            leagueId: $row['league'],
+            costCents: $this->costCentsOf($row['cost'] ?? ""),
+            district: self::DISTRICTS[Str::lower(Str::ascii(trim($row['state'] ?? "")))] ?? "",
+            latitude: $this->coordinateOf($row['latitude'] ?? ""),
+            longitude: $this->coordinateOf($row['longitude'] ?? ""),
+        );
+    }
+
+    /**
+     * TCG only: `product` exists on cups and challenges alone, and is the one
+     * thing that tells a TCG cup from a video game or GO cup. Anything else is dropped.
+     *
+     * @param  array<string, string>  $row
+     */
+    private function typeOf(array $row): ?EventType
+    {
+        $isTcg = ($row['product'] ?? null) === 'tcg';
+
+        return match (true) {
+            $row['type'] === 'nonpremier TCG' => EventType::Casual,
+            $row['type'] === 'League Challenge' && $isTcg => EventType::Challenge,
+            $row['type'] === 'League Cup' && $isTcg => EventType::Cup,
+            default => null,
+        };
+    }
+
+    /**
+     * The official tournament ID ending an event-specific URL ("…/26-11-001729/").
+     * The generic locator page ("…/play-pokemon-tournaments//") has none.
+     */
+    private function displayIdOf(string $url): ?string
+    {
+        return preg_match('~/(\d{2}-\d{2}-\d+)/$~', $url, $match) === 1 ? $match[1] : null;
+    }
+}

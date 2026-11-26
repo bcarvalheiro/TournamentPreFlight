@@ -1,0 +1,118 @@
+<?php
+
+use App\Contracts\EventSource;
+use App\Data\Import\ImportedEvent;
+use App\Enums\EventSourceKey;
+use App\Enums\EventType;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Http;
+
+/*
+ * PokedataClient, the first EventSource (M10): one request, the TCG filter from
+ * docs/pokedata.md, and the mapping to ImportedEvent. Every response is faked.
+ */
+const POKEDATA_ENDPOINT = 'https://pokedata.ovh/events/api/_tcg/_country/PT';
+
+/**
+ * One pokedata event with only the fields the importer reads.
+ *
+ * @param  array<string, string>  $overrides
+ * @return array<string, string>
+ */
+function pokedataRow(array $overrides = []): array
+{
+    return [
+        'guid' => '11111111-2222-3333-4444-555555555555',
+        'type' => 'nonpremier TCG',
+        'name' => '',
+        'when' => '2026-12-05 15:00:00',
+        'pokemon_url' => 'https://www.pokemon.com/us/pokemon-trainer-club/play-pokemon-tournaments//',
+        'shop' => 'DECKOUT',
+        'street_address' => 'R. JOÃO PIRES PINTO 39, 8135, PORTUGAL',
+        'city' => 'Almancil',
+        'league' => '26062297',
+        ...$overrides,
+    ];
+}
+
+/**
+ * @return list<ImportedEvent>
+ */
+function upcomingFromPokedata(): array
+{
+    return app(EventSource::class)->upcoming();
+}
+
+it('is the event source the app uses', function () {
+    expect(app(EventSource::class)->key())->toBe(EventSourceKey::Pokedata);
+});
+
+it('keeps only TCG events from the real response', function () {
+    Http::fake([POKEDATA_ENDPOINT => Http::response(
+        file_get_contents(base_path('tests/Fixtures/pokedata/pt-tcg-upcoming-2026-11-18.json')),
+    )]);
+
+    $types = collect(upcomingFromPokedata())->countBy(fn (ImportedEvent $event) => $event->type->value);
+
+    expect($types->all())->toBe(['casual' => 777, 'challenge' => 29, 'cup' => 10]);
+});
+
+it('maps a pokedata event to an imported event', function () {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow([
+        'type' => 'League Cup',
+        'product' => 'tcg',
+        'name' => 'Winter Cup',
+        'pokemon_url' => 'https://www.pokemon.com/us/pokemon-trainer-club/play-pokemon-tournaments/26-11-011837/',
+    ])])]);
+
+    $event = upcomingFromPokedata()[0];
+
+    expect($event)
+        ->guid->toBe('11111111-2222-3333-4444-555555555555')
+        ->type->toBe(EventType::Cup)
+        ->title->toBe('Winter Cup')
+        ->officialUrl->toBe('https://www.pokemon.com/us/pokemon-trainer-club/play-pokemon-tournaments/26-11-011837/')
+        ->displayId->toBe('26-11-011837')
+        ->shopName->toBe('DECKOUT')
+        ->shopAddress->toBe('R. JOÃO PIRES PINTO 39, 8135, PORTUGAL')
+        ->city->toBe('Almancil')
+        ->leagueId->toBe('26062297');
+});
+
+it('treats an empty name and the generic locator URL as missing', function () {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow()])]);
+
+    expect(upcomingFromPokedata()[0])
+        ->title->toBeNull()
+        ->officialUrl->toBeNull()
+        ->displayId->toBeNull();
+});
+
+it('drops video game and GO events', function (array $row) {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow($row)])]);
+
+    expect(upcomingFromPokedata())->toBe([]);
+})->with([
+    'casual VG' => [['type' => 'nonpremier VG']],
+    'VG cup' => [['type' => 'League Cup', 'product' => 'vg']],
+    'GO challenge' => [['type' => 'League Challenge', 'product' => 'go']],
+    'unknown type' => [['type' => 'premier TCG']],
+]);
+
+it('reads the start as Lisbon time and keeps it in UTC, across the clock change', function (string $when, string $utc) {
+    Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow(['when' => $when])])]);
+
+    $startsAt = upcomingFromPokedata()[0]->startsAt;
+
+    expect($startsAt->timezoneName)->toBe('UTC')
+        ->and($startsAt->toDateTimeString())->toBe($utc);
+})->with([
+    'winter, Lisbon is UTC' => ['2027-03-27 15:00:00', '2027-03-27 15:00:00'],
+    'summer, Lisbon is UTC+1' => ['2027-03-28 15:00:00', '2027-03-28 14:00:00'],
+]);
+
+it('throws when pokedata answers with an error', function () {
+    Http::fake([POKEDATA_ENDPOINT => Http::response('Server error', 500)]);
+
+    upcomingFromPokedata();
+})->throws(RequestException::class);
