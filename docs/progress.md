@@ -4,9 +4,24 @@ Claude updates this file at the end of every session (`/wrap-up`). Read it at th
 
 ## Current
 
-- **Milestone**: M09 · Event page (review).
-- **Branch**: m09-event-page
-- **State**: all slices done, `/review` fixes in, `composer verify` green (25 Nov). Next: Bruno pushes and opens the PR; then M10.
+- **Milestone**: M10 · Nightly import and sync (in progress).
+- **Branch**: m10-import-sync
+- **State**: plan approved (26 Nov). Next: Slice 1.
+
+### Plan (M10)
+
+Decisions approved with the plan (26 Nov, Bruno): the import goes through an `EventSource` interface (`key()`, `upcoming(): list<ImportedEvent>`) in a new `app/Contracts/` folder. `PokedataClient` implements it and is bound in `AppServiceProvider`. This supersedes "no source interface" (18 Nov). `ImportedEvent` is source-neutral. Rule 6 is reworded: the sync writes to events and their shops, and unconfirms answers on a significant change. Config key `services.pokedata.url` approved. Fetch as settled in M03: one `GET _tcg/_country/PT`, filtered in code. Recommended, part of the approved plan: shops matched by a new `shops.league_id`, then `official_name_key`; shop details written once (first spelling and coordinates win); `aborted` (refused before writing) vs `failed` (exception while writing, rolled back); abort threshold against the last `ok` run of the same source; a merged player event takes `source = pokedata` and pending→listed; `event_changes` deferred to M12; `payload_sample` left null. Open: an OK for the `admin` Gate in M10 (Slice 9).
+
+- [ ] Slice 1: `EventSource` contract and `PokedataClient::upcoming()`: one GET with `throw()`, the TCG filter, mapping to `ImportedEvent` (startsAt Lisbon→UTC, generic URL → null) (`app/Contracts/EventSource.php`, `Services/PokedataClient.php`, `Data/Import/ImportedEvent.php`, `AppServiceProvider`, `config/services.php`, `CLAUDE.md` rule 6, `decisions.md`, `architecture.md`, M10 milestone file; `PokedataClientTest`) · AC6, AC8
+- [ ] Slice 2: pokedata extras: `costCents` from free-text `cost`, `district` from `state` with accents restored, `latitude`/`longitude` (`PokedataClient`, `ImportedEvent`, `pokedata.md`; `PokedataClientTest` datasets)
+- [ ] Slice 3: `SyncEvents` creates events and shops (matched by new `shops.league_id`), a second run changes nothing, `ok` `import_runs` row; any `EventSource` works (migration, `Shop`, `ShopFactory`, `Actions/SyncEvents.php`, `Data/Import/SyncReport.php`, `architecture.md`; `SyncEventsTest`) · AC1
+- [ ] Slice 4: `events:sync {--dry-run}` prints counts, dry run writes nothing; scheduled 03:30 Europe/Lisbon, `withoutOverlapping`, `onOneServer` (`Console/Commands/SyncEventsCommand.php`, `routes/console.php`; `SyncEventsCommandTest`) · AC7
+- [ ] Slice 5: significant change (start or shop) updates, sets `changed_at`, unconfirms answers, queues `StillGoingNotification` once per account; title and other fields update silently (`SyncEvents`, `Notifications/StillGoingNotification.php`; `SyncEventsTest`) · AC2
+- [ ] Slice 6: possibly cancelled: flag once with `PossiblyCancelled` to going accounts, answers kept, cleared on return; only listed, upcoming events of this source (`SyncEvents`, `Notifications/PossiblyCancelled.php`; `SyncEventsTest`) · AC3
+- [ ] Slice 7: abort on exception, empty result, or under half the last `ok` run: no changes, `aborted` row, `SyncAborted` mail to admins; an exception while writing rolls back with a `failed` row (`SyncEvents`, `Notifications/SyncAborted.php`; `SyncEventsTest`) · AC4
+- [ ] Slice 8: matching order guid then URL; a player-submitted event is merged, not duplicated (`SyncEvents`; `SyncEventsTest`) · AC5
+- [ ] Slice 9: admin page listing import runs, with the `admin` Gate (`AppServiceProvider`, `routes/web.php`, `Admin/ImportRunController.php`, `pages/admin/import-runs.tsx`, privacy dataset; `Admin/ImportRunsPageTest`)
+- [ ] Slice 10: yearly `is_child` refresh, `profiles:refresh-children`, scheduled 1 January 00:05 Lisbon (`Console/Commands/RefreshChildProfilesCommand.php`, `routes/console.php`; `RefreshChildProfilesTest`)
 
 ### Plan (M09)
 
@@ -103,8 +118,8 @@ Decisions approved with the plan (24 Nov): body `{profiles: {id: bool}}`; `SetAt
 | M06 | Sign in: email and password, Google, Discord, X | done | PR #8 merged |
 | M07 | Player profiles | done | PR #9 merged |
 | M08 | "I'm going" | done | PR #10 merged. "and Maybe" dropped: no maybe (decisions.md, 19 Nov) |
-| M09 | Event page | review | Report a change dropped (decisions.md, 25 Nov) |
-| M10 | Nightly import and sync | todo | |
+| M09 | Event page | done | PR #11 merged. Report a change dropped (decisions.md, 25 Nov) |
+| M10 | Nightly import and sync | in progress | Behind an `EventSource` interface (Bruno, 26 Nov) |
 | M11 | Submitted events and admin | todo | |
 | M12 | Email notifications | todo | |
 | M13 | Apple login | todo | Discord moved to M06 |
