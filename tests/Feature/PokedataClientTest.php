@@ -6,6 +6,7 @@ use App\Enums\EventSourceKey;
 use App\Enums\EventType;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 /*
  * PokedataClient, the first EventSource (M10): one request, the TCG filter from
@@ -115,11 +116,58 @@ it('reads the start as Lisbon time and keeps it in UTC, across the clock change'
     'summer, Lisbon is UTC+1' => ['2027-03-28 15:00:00', '2027-03-28 14:00:00'],
 ]);
 
-it('throws when pokedata answers with an error', function () {
+it('tries again once after a server error', function () {
+    Sleep::fake();
+    Http::fake([POKEDATA_ENDPOINT => Http::sequence()->pushStatus(500)->push([pokedataRow()])]);
+
+    expect(upcomingFromPokedata())->toHaveCount(1);
+    Http::assertSentCount(2);
+});
+
+it('tries again once after a dropped connection', function () {
+    Sleep::fake();
+    Http::fake([POKEDATA_ENDPOINT => Http::sequence()->pushFailedConnection()->push([pokedataRow()])]);
+
+    expect(upcomingFromPokedata())->toHaveCount(1);
+    Http::assertSentCount(2);
+});
+
+it('throws when pokedata keeps failing', function () {
+    Sleep::fake();
     Http::fake([POKEDATA_ENDPOINT => Http::response('Server error', 500)]);
 
+    expect(fn () => upcomingFromPokedata())->toThrow(RequestException::class);
+    Http::assertSentCount(2);
+});
+
+it('does not try again after a client error, which would not change', function () {
+    Sleep::fake();
+    Http::fake([POKEDATA_ENDPOINT => Http::response('Not found', 404)]);
+
+    expect(fn () => upcomingFromPokedata())->toThrow(RequestException::class);
+    Http::assertSentCount(1);
+});
+
+it('refuses a response that is not a list of events', function (string $body) {
+    Http::fake([POKEDATA_ENDPOINT => Http::response($body)]);
+
     upcomingFromPokedata();
-})->throws(RequestException::class);
+})->with([
+    'an HTML page' => ['<html><body>Maintenance</body></html>'],
+    'a JSON object' => ['{"error":"maintenance"}'],
+])->throws(UnexpectedValueException::class);
+
+it('imports a row without cost, state or coordinates', function () {
+    $row = pokedataRow();
+    unset($row['cost'], $row['state'], $row['latitude'], $row['longitude']);
+    Http::fake([POKEDATA_ENDPOINT => Http::response([$row])]);
+
+    expect(upcomingFromPokedata()[0])
+        ->costCents->toBeNull()
+        ->district->toBeNull()
+        ->latitude->toBeNull()
+        ->longitude->toBeNull();
+});
 
 it('reads the entry fee as cents, and an unreadable one as unknown', function (string $cost, ?int $cents) {
     Http::fake([POKEDATA_ENDPOINT => Http::response([pokedataRow(['cost' => $cost])])]);

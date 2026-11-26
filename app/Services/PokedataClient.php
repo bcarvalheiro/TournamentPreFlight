@@ -7,8 +7,11 @@ use App\Data\Import\ImportedEvent;
 use App\Enums\EventSourceKey;
 use App\Enums\EventType;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -59,17 +62,22 @@ final class PokedataClient implements EventSource
      */
     public function upcoming(): array
     {
-        /** @var list<array<string, string>> $rows */
         $rows = Http::acceptJson()
             ->timeout(10)
-            ->retry(2, 500)
+            // One more try after 500 ms, only when it can help: no connection, or a 5xx.
+            ->retry(2, 500, fn (Throwable $exception): bool => $exception instanceof ConnectionException
+                || ($exception instanceof RequestException && $exception->response->serverError()))
             ->get(config('services.pokedata.url').'/_tcg/_country/PT')
             ->throw()
             ->json();
 
-        if (! is_array($rows)) {
-            throw new UnexpectedValueException('Expected an array of rows from pokedata, got: '.get_debug_type($rows));
+        // Not a JSON list (an HTML error page, an object): refuse it, so the sync
+        // aborts instead of importing nothing or half of it.
+        if (! is_array($rows) || ! array_is_list($rows)) {
+            throw new UnexpectedValueException('pokedata did not send a list of events, got: '.get_debug_type($rows));
         }
+
+        /** @var list<array<string, string>> $rows */
 
         // array_values keeps it a list once the dropped (null) rows are filtered out.
         return array_values(array_filter(
