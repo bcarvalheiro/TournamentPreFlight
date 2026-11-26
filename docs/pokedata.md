@@ -112,6 +112,7 @@ All on 18 Nov 2026, one by one with `curl`, User-Agent `Pre-Flight spike`, appro
 | 7 | `GET /events/api/_tcg/ftcg/_country/PT` | 200, `[]` | not saved |
 | 8 | website `POST`, Friendly TCG only | 100 friendlies | not saved |
 | 9 | website `POST`, all TCG (body above) | 100 events, page 0 | not saved |
+| 10 | 26 Nov 2026: `GET /events/api/_tcg/_country/PT` (User-Agent `Pre-Flight`, approved by Bruno, M10) | 200, 848 events, 812 kept | `pt-tcg-upcoming-2026-11-26.json` |
 
 No error response was produced: invalid filters return `200` with `[]` instead of an error.
 
@@ -190,6 +191,26 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 
 - 8 shops appear with two addresses or two sets of coordinates.
 - So shop name and city alone are not a reliable key. `leagueId` is kept as a candidate; the choice is for M04/M10.
+- **One shop, two league IDs** (M10, 26 Nov): TEMPLARS ARENA in Rio de Mouro appears under league `25092901` and league `6243605`, at the same address and coordinates. The only address with two leagues among 51 addresses and 39 leagues. Addresses are a worse key than leagues: 13 leagues show two spellings of their address (`801 r. de santa catarina, porto…, pt` / `801 rua de santa catarina…`). So the league ID is a clue for matching a shop, not its identity (`decisions.md`, 26 Nov).
+
+## Same shop, same time
+
+The official locator lists two kinds of casual entry: **"Liga"** (a shop's standing league play session; in pokedata an unnamed `nonpremier TCG` with the generic locator URL, so no tournament ID) and **"Torneio Amistoso"** (a friendly tournament: named, with a tournament ID). They can share a slot: on 18 Nov, 24 times one league had 2–3 events starting at the same moment, always an unnamed, ID-less one plus one or two named ones with an ID (17 groups all casual; in 7 the named one is a League Challenge or League Cup).
+
+This comes from the locator, not from pokedata: Bruno's screenshot of the locator's Templars page (26 Nov) shows 29 Nov 15:00 three times, one Liga and two identical "Liga Casual Pokémon" friendlies, exactly as pokedata has them. Imported as they are, players would see several cards for one gathering and the headcount would split.
+
+Not every pair is a duplicate, and not every duplicate shares a start time:
+
+- **An hour apart, one outdated.** Templars, 1 Dec: tournament `26-12-000699` at 19:00 (5€) and an unnamed Liga session at 20:00. The shop's own calendar shows only 19:00, 5€; the Liga session's locator description ("Entrada 6€, 20:00–23:00") looks left over from an older schedule. Our times match each entry exactly (in December Lisbon is UTC, so the conversion cannot add an hour).
+- **Two genuine options.** Ventura Games, 28 Nov 15:00: a paid league event and a free "Learn to play Pokemon" (`26-11-008060`, cost 0), both sanctioned (Bruno).
+
+No rule yet: decided after a trial run of the whole import on real data (`decisions.md`, open question).
+
+## How far to trust it (M10 check, 26 Nov)
+
+- **Edits do arrive.** Between 18 and 26 Nov one start time changed (a League Challenge at Duelos de Honra, 29 Nov, 15:00 → 14:30) and pokedata had the new time. The website's warning ("Events are retrieved once") is not the whole story.
+- **No upcoming event disappeared** in those 8 days (0 of about 800). Either nothing was cancelled, or cancellations are not removed: question 8 below.
+- **pokedata can be more complete than the locator's own pages.** Tournament `26-12-000699` (Templars, 1 Dec 19:00, league `6243605`) is in pokedata and its official tournament page says *Sanctioned*, but the locator's page for the shop does not list it. Its official location record has no street or city, which may keep it off the shop page. We trust pokedata (Bruno, 26 Nov).
 
 ## Questions for the pokedata.ovh author
 
@@ -201,3 +222,4 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 6. Is `when` always the shop's local time? What happens for events in the Azores (UTC−1)?
 7. Is `guid` the official Event Locator GUID, and does it stay the same when an event is edited?
 8. When an event is cancelled or removed from the locator, does it disappear from the API or stay with a status? (`status` is always empty today.)
+9. Tournament `26-12-000699` (Templars Arena Lisboa, 1 Dec 2026) is in the API and sanctioned on its official page, but the official locator's page for the shop does not show it. Have you seen this before? Is one shop under two league IDs (`25092901`, `6243605`) expected?
