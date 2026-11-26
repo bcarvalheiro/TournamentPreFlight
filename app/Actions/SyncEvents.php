@@ -9,6 +9,9 @@ use App\Enums\EventStatus;
 use App\Models\Event;
 use App\Models\ImportRun;
 use App\Models\Shop;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * The nightly sync (M10, architecture.md "Event import"): reads the bound
@@ -26,10 +29,36 @@ final class SyncEvents
 
     public function __construct(private EventSource $source) {}
 
-    public function handle(): SyncReport
+    /**
+     * Fetches first, outside any transaction, then writes everything in one
+     * transaction. A dry run does the whole run and rolls it back, so its counts
+     * are exactly what a real run would give (new shops included).
+     */
+    public function handle(bool $dryRun = false): SyncReport
     {
         $startedAt = now();
         $imported = $this->source->upcoming();
+
+        DB::beginTransaction();
+
+        try {
+            $report = $this->write($imported, $startedAt);
+        } catch (Throwable $exception) {
+            DB::rollBack();
+
+            throw $exception;
+        }
+
+        $dryRun ? DB::rollBack() : DB::commit();
+
+        return $report;
+    }
+
+    /**
+     * @param  list<ImportedEvent>  $imported
+     */
+    private function write(array $imported, CarbonInterface $startedAt): SyncReport
+    {
         $created = $updated = $unchanged = 0;
 
         $existing = Event::query()
