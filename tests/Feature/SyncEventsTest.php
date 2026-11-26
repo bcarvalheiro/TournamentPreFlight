@@ -6,10 +6,16 @@ use App\Data\Import\ImportedEvent;
 use App\Enums\EventSourceKey;
 use App\Enums\EventStatus;
 use App\Enums\EventType;
+use App\Models\Attendance;
 use App\Models\Event;
 use App\Models\ImportRun;
+use App\Models\PlayerProfile;
 use App\Models\Shop;
+use App\Models\User;
+use App\Notifications\StillGoingNotification;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 
 /*
  * The nightly sync (M10, architecture.md "Event import"). It reads whichever
@@ -125,4 +131,84 @@ it('works with any event source, not only pokedata', function () {
         ->type->toBe(EventType::Cup)
         ->cost_cents->toBe(1500)
         ->and(Event::sole()->shop->name)->toBe('Carta Alta');
+});
+
+/**
+ * Sync one pokedata row, then answer the next sync with the changed row. Returns
+ * the event and three accounts: A with two trainers going, B with one, and C
+ * going to a different event. Every answer starts confirmed.
+ *
+ * @param  array<string, string>  $changes
+ * @return array{Event, User, User, User}
+ */
+function syncedEventWithGoingAccounts(array $changes): array
+{
+    Http::fake([POKEDATA_ENDPOINT => Http::sequence()
+        ->push([pokedataRow()])
+        ->push([pokedataRow($changes)])]);
+    app(SyncEvents::class)->handle();
+    $event = Event::sole();
+
+    [$accountA, $accountB, $accountC] = User::factory()->count(3)->create();
+    foreach ([$accountA, $accountA, $accountB] as $account) {
+        Attendance::factory()->create([
+            'event_id' => $event->id,
+            'player_profile_id' => PlayerProfile::factory()->for($account)->create()->id,
+            'confirmed_at' => now(),
+        ]);
+    }
+    Attendance::factory()->create([
+        'player_profile_id' => PlayerProfile::factory()->for($accountC)->create()->id,
+        'confirmed_at' => now(),
+    ]);
+
+    return [$event, $accountA, $accountB, $accountC];
+}
+
+it('unconfirms the answers and asks each going account once when the start or shop changes', function (array $changes) {
+    Notification::fake();
+    [$event, $accountA, $accountB, $accountC] = syncedEventWithGoingAccounts($changes);
+
+    $report = app(SyncEvents::class)->handle();
+
+    $event->refresh();
+    expect($report->updated)->toBe(1)
+        ->and($event->changed_at)->not->toBeNull()
+        ->and($event->ends_at->equalTo($event->starts_at->copy()->addHours(2)))->toBeTrue()
+        ->and($event->attendances()->count())->toBe(3)
+        ->and($event->attendances()->whereNotNull('confirmed_at')->count())->toBe(0)
+        ->and(Attendance::whereNotNull('confirmed_at')->count())->toBe(1); // C's other event is untouched
+
+    $isThisChange = fn (StillGoingNotification $notification): bool => $notification->event->is($event) && $notification->reason === 'changed';
+    Notification::assertSentToTimes($accountA, StillGoingNotification::class, 1);
+    Notification::assertSentTo($accountA, StillGoingNotification::class, $isThisChange);
+    Notification::assertSentTo($accountB, StillGoingNotification::class, $isThisChange);
+    Notification::assertNotSentTo($accountC, StillGoingNotification::class);
+})->with([
+    'start moved an hour' => [['when' => '2026-12-05 16:00:00']],
+    'another shop' => [['league' => '99999999', 'shop' => 'CARTA ALTA', 'city' => 'Porto']],
+]);
+
+it('updates a changed title silently', function () {
+    Notification::fake();
+    [$event] = syncedEventWithGoingAccounts(['name' => 'Winter League']);
+
+    $report = app(SyncEvents::class)->handle();
+
+    expect($report->updated)->toBe(1)
+        ->and($event->fresh())
+        ->title->toBe('Winter League')
+        ->changed_at->toBeNull()
+        ->and($event->attendances()->whereNull('confirmed_at')->count())->toBe(0);
+    Notification::assertNothingSent();
+});
+
+it('sends nothing and unconfirms nothing on a dry run', function () {
+    Notification::fake();
+    [$event] = syncedEventWithGoingAccounts(['when' => '2026-12-05 16:00:00']);
+
+    app(SyncEvents::class)->handle(dryRun: true);
+
+    expect($event->attendances()->whereNull('confirmed_at')->count())->toBe(0);
+    Notification::assertNothingSent();
 });

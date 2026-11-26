@@ -9,8 +9,13 @@ use App\Enums\EventStatus;
 use App\Models\Event;
 use App\Models\ImportRun;
 use App\Models\Shop;
+use App\Models\User;
+use App\Notifications\StillGoingNotification;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Throwable;
 
 /**
@@ -26,6 +31,9 @@ final class SyncEvents
 
     /** @var array<string, Shop> shops met in this run, by "name|city" key */
     private array $shopsByNameKey = [];
+
+    /** @var list<Event> events whose start or shop changed, notified after the commit */
+    private array $changedEvents = [];
 
     public function __construct(private EventSource $source) {}
 
@@ -49,7 +57,18 @@ final class SyncEvents
             throw $exception;
         }
 
-        $dryRun ? DB::rollBack() : DB::commit();
+        if ($dryRun) {
+            DB::rollBack();
+
+            return $report;
+        }
+
+        DB::commit();
+
+        // Only after the commit, so a rolled-back or dry run never emails anyone.
+        foreach ($this->changedEvents as $event) {
+            Notification::send($this->goingAccounts($event), new StillGoingNotification($event, reason: 'changed'));
+        }
 
         return $report;
     }
@@ -92,9 +111,19 @@ final class SyncEvents
                 continue;
             }
 
-            // Significant changes (start, shop) get their own handling in Slice 5.
-            $event->fill($attributes)->isDirty() ? $updated++ : $unchanged++;
-            $event->fill(['last_seen_at' => now()])->save();
+            // A new start or shop is significant (product.md, "Event changed"): going
+            // answers become unconfirmed and their accounts are asked again. Any other
+            // change (title, fee, ID, type) is saved silently.
+            $event->fill($attributes);
+            $isSignificant = $event->isDirty(['starts_at', 'shop_id']);
+            $event->isDirty() ? $updated++ : $unchanged++;
+
+            $event->fill(['last_seen_at' => now(), ...($isSignificant ? ['changed_at' => now()] : [])])->save();
+
+            if ($isSignificant) {
+                $event->attendances()->update(['confirmed_at' => null]); // no hooks on Attendance
+                $this->changedEvents[] = $event;
+            }
         }
 
         ImportRun::create([
@@ -108,6 +137,18 @@ final class SyncEvents
         ]);
 
         return new SyncReport($created, $updated, $unchanged, flagged: 0);
+    }
+
+    /**
+     * The accounts with at least one trainer going to the event, each once.
+     *
+     * @return Collection<int, User>
+     */
+    private function goingAccounts(Event $event): Collection
+    {
+        return User::query()
+            ->whereHas('playerProfiles.attendances', fn (Builder $query) => $query->where('event_id', $event->id))
+            ->get();
     }
 
     /**
