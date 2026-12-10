@@ -12,6 +12,7 @@ use App\Models\ImportRun;
 use App\Models\PlayerProfile;
 use App\Models\Shop;
 use App\Models\User;
+use App\Notifications\PossiblyCancelled;
 use App\Notifications\StillGoingNotification;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
@@ -158,6 +159,8 @@ function syncedEventWithGoingAccounts(array $changes): array
         ]);
     }
     Attendance::factory()->create([
+        // a player-submitted event, so the sync neither updates nor flags it
+        'event_id' => Event::factory()->create(['source' => EventSourceKey::Player, 'official_guid' => null])->id,
         'player_profile_id' => PlayerProfile::factory()->for($accountC)->create()->id,
         'confirmed_at' => now(),
     ]);
@@ -211,4 +214,109 @@ it('sends nothing and unconfirms nothing on a dry run', function () {
 
     expect($event->attendances()->whereNull('confirmed_at')->count())->toBe(0);
     Notification::assertNothingSent();
+});
+
+/**
+ * Pokedata answers each sync in turn with these lists of rows.
+ *
+ * @param  list<list<array<string, string>>>  $responses
+ */
+function pokedataAnswersInTurn(array $responses): void
+{
+    $sequence = Http::sequence();
+    foreach ($responses as $rows) {
+        $sequence->push($rows);
+    }
+    Http::fake([POKEDATA_ENDPOINT => $sequence]);
+}
+
+describe('possibly cancelled', function () {
+    beforeEach(function () {
+        $this->travelTo(CarbonImmutable::parse('2026-11-26 03:30', 'Europe/Lisbon'));
+        $this->rowA = pokedataRow(['guid' => 'aaaaaaaa-0000-0000-0000-000000000001']);
+        $this->rowB = pokedataRow(['guid' => 'bbbbbbbb-0000-0000-0000-000000000002', 'when' => '2026-12-06 15:00:00']);
+    });
+
+    /**
+     * First sync with both events, then a trainer of a new account goes to B.
+     */
+    function accountGoingToB(): User
+    {
+        app(SyncEvents::class)->handle();
+        $account = User::factory()->create();
+        Attendance::factory()->create([
+            'event_id' => Event::firstWhere('official_guid', 'bbbbbbbb-0000-0000-0000-000000000002')->id,
+            'player_profile_id' => PlayerProfile::factory()->for($account)->create()->id,
+        ]);
+
+        return $account;
+    }
+
+    it('flags an event that disappeared, keeps its answers and tells its accounts once', function () {
+        Notification::fake();
+        pokedataAnswersInTurn([[$this->rowA, $this->rowB], [$this->rowA]]);
+        $account = accountGoingToB();
+
+        $report = app(SyncEvents::class)->handle();
+
+        $eventB = Event::firstWhere('official_guid', $this->rowB['guid']);
+        expect($report->flagged)->toBe(1)
+            ->and(ImportRun::latest('id')->first()->events_flagged)->toBe(1)
+            ->and($eventB->possibly_cancelled_at)->not->toBeNull()
+            ->and($eventB->attendances()->count())->toBe(1)
+            ->and(Event::firstWhere('official_guid', $this->rowA['guid'])->possibly_cancelled_at)->toBeNull();
+        Notification::assertSentToTimes($account, PossiblyCancelled::class, 1);
+        Notification::assertSentTo($account, PossiblyCancelled::class, fn (PossiblyCancelled $notification): bool => $notification->event->is($eventB));
+    });
+
+    it('does not flag or notify twice while the event stays missing', function () {
+        Notification::fake();
+        pokedataAnswersInTurn([[$this->rowA, $this->rowB], [$this->rowA], [$this->rowA]]);
+        $account = accountGoingToB();
+        app(SyncEvents::class)->handle();
+
+        $third = app(SyncEvents::class)->handle();
+
+        expect($third->flagged)->toBe(0);
+        Notification::assertSentToTimes($account, PossiblyCancelled::class, 1);
+    });
+
+    it('clears the flag without a notification when the event comes back', function () {
+        Notification::fake();
+        pokedataAnswersInTurn([[$this->rowA, $this->rowB], [$this->rowA], [$this->rowA, $this->rowB]]);
+        $account = accountGoingToB();
+        app(SyncEvents::class)->handle();
+
+        app(SyncEvents::class)->handle();
+
+        expect(Event::firstWhere('official_guid', $this->rowB['guid'])->possibly_cancelled_at)->toBeNull();
+        Notification::assertSentToTimes($account, PossiblyCancelled::class, 1); // only the first one
+    });
+
+    it('never flags past events, other sources\' events, or hidden and cancelled ones', function () {
+        Notification::fake();
+        $past = Event::factory()->create(['starts_at' => now()->subDays(2)]);
+        $player = Event::factory()->create(['source' => EventSourceKey::Player, 'official_guid' => null]);
+        $hidden = Event::factory()->create(['status' => EventStatus::Hidden]);
+        $cancelled = Event::factory()->create(['status' => EventStatus::Cancelled]);
+        fakePokedata([$this->rowA]);
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect($report->flagged)->toBe(0);
+        foreach ([$past, $player, $hidden, $cancelled] as $event) {
+            expect($event->fresh()->possibly_cancelled_at)->toBeNull();
+        }
+    });
+
+    it('flags nothing and tells no one on a dry run', function () {
+        Notification::fake();
+        pokedataAnswersInTurn([[$this->rowA, $this->rowB], [$this->rowA]]);
+        accountGoingToB();
+
+        app(SyncEvents::class)->handle(dryRun: true);
+
+        expect(Event::whereNotNull('possibly_cancelled_at')->count())->toBe(0);
+        Notification::assertNothingSent();
+    });
 });

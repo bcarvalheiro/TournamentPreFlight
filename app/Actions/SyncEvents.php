@@ -10,6 +10,7 @@ use App\Models\Event;
 use App\Models\ImportRun;
 use App\Models\Shop;
 use App\Models\User;
+use App\Notifications\PossiblyCancelled;
 use App\Notifications\StillGoingNotification;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -34,6 +35,9 @@ final class SyncEvents
 
     /** @var list<Event> events whose start or shop changed, notified after the commit */
     private array $changedEvents = [];
+
+    /** @var list<Event> events flagged possibly cancelled tonight, notified after the commit */
+    private array $flaggedEvents = [];
 
     public function __construct(private EventSource $source) {}
 
@@ -68,6 +72,10 @@ final class SyncEvents
         // Only after the commit, so a rolled-back or dry run never emails anyone.
         foreach ($this->changedEvents as $event) {
             Notification::send($this->goingAccounts($event), new StillGoingNotification($event, reason: 'changed'));
+        }
+
+        foreach ($this->flaggedEvents as $event) {
+            Notification::send($this->goingAccounts($event), new PossiblyCancelled($event));
         }
 
         return $report;
@@ -114,7 +122,8 @@ final class SyncEvents
             // A new start or shop is significant (product.md, "Event changed"): going
             // answers become unconfirmed and their accounts are asked again. Any other
             // change (title, fee, ID, type) is saved silently.
-            $event->fill($attributes);
+            // Seen again, so no longer possibly cancelled (cleared silently).
+            $event->fill([...$attributes, 'possibly_cancelled_at' => null]);
             $isSignificant = $event->isDirty(['starts_at', 'shop_id']);
             $event->isDirty() ? $updated++ : $unchanged++;
 
@@ -126,6 +135,8 @@ final class SyncEvents
             }
         }
 
+        $flagged = $this->flagMissing($imported);
+
         ImportRun::create([
             'source' => $this->source->key()->value,
             'started_at' => $startedAt,
@@ -134,9 +145,34 @@ final class SyncEvents
             'events_created' => $created,
             'events_updated' => $updated,
             'events_unchanged' => $unchanged,
+            'events_flagged' => $flagged,
         ]);
 
-        return new SyncReport($created, $updated, $unchanged, flagged: 0);
+        return new SyncReport($created, $updated, $unchanged, $flagged);
+    }
+
+    /**
+     * Upcoming listed events from this source that tonight's import did not
+     * contain get possibly_cancelled_at, once; their answers stay. Another
+     * source's events, past, hidden and cancelled ones are left alone.
+     *
+     * @param  list<ImportedEvent>  $imported
+     */
+    private function flagMissing(array $imported): int
+    {
+        $missing = Event::query()
+            ->upcoming()
+            ->where('source', $this->source->key())
+            ->whereNull('possibly_cancelled_at')
+            ->whereNotIn('official_guid', array_map(fn (ImportedEvent $event): string => $event->guid, $imported))
+            ->get();
+
+        foreach ($missing as $event) {
+            $event->fill(['possibly_cancelled_at' => now()])->save();
+            $this->flaggedEvents[] = $event;
+        }
+
+        return $missing->count();
     }
 
     /**
