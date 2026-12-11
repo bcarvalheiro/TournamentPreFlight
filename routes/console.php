@@ -15,3 +15,10 @@ Schedule::command('events:sync')
     ->timezone('Europe/Lisbon')
     ->withoutOverlapping()
     ->onOneServer();
+
+// The yearly child refresh (M10): trainers who turn 13 or older this year lose
+// is_child, and their parents are told how to give them their own account.
+Schedule::command('profiles:refresh-children')
+    ->yearlyOn(1, 1, '00:05')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer();

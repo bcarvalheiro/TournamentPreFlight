@@ -37,7 +37,7 @@ app/
                       OwnProfileData, OwnAttendanceData
   Data/Import/        ImportedEvent, SyncReport
   Enums/              EventType, EventStatus, EventSourceKey, SocialProvider
-  Notifications/      StillGoingNotification, PossiblyCancelled, SubmissionReviewed
+  Notifications/      StillGoingNotification, PossiblyCancelled, SubmissionReviewed, ChildAgedOut
   Http/Controllers/Admin/  the admin area behind `can:admin` (the `admin` Gate in AppServiceProvider, on users.is_admin): ImportRunController
   Models/ Policies/ Jobs/ Console/Commands/   Laravel defaults (PlayerProfilePolicy: only the owner edits or deletes; EventPolicy: pending and hidden events 404 except for their submitter and admins)
 resources/js/
@@ -167,7 +167,7 @@ How to read the lines: `||--o{` is "one to many" (a user owns zero or more profi
 
 **social_accounts**: user_id, provider (google, discord, x; apple in M13; cast to the `SocialProvider` enum), provider_user_id, provider_email (nullable). Unique (provider, provider_user_id).
 
-**player_profiles**: user_id (owner), name, pop_id (the Pokemon Player ID, or POP ID, shown as "Pokemon Player ID"; string of digits, unique), birth_year (smallint), is_child (bool, computed on every model save: current Lisbon year minus birth year is 13 or less), consent_given_at (nullable, required when is_child), consent_by_user_id (nullable). Soft deletes: no; deletion cascades to attendances.
+**player_profiles**: user_id (owner), name, pop_id (the Pokemon Player ID, or POP ID, shown as "Pokemon Player ID"; string of digits, unique), birth_year (smallint), is_child (bool, computed on every model save: current Lisbon year minus birth year is 13 or less; refreshed every 1 January 00:05 Lisbon by `profiles:refresh-children`, which saves each child profile and emails the parent of any who aged out, `ChildAgedOut`), consent_given_at (nullable, required when is_child), consent_by_user_id (nullable). Soft deletes: no; deletion cascades to attendances.
 
 **shops** (a host shop; not a shop account): name, address (nullable), city, district (nullable; M10 fills it from pokedata's `state`), latitude and longitude (nullable `decimal(9,6)`, cast to float; M10 fills them from pokedata; the event page's map and directions, M09), official_name_key (lower-case "name|city", for matching imported events), league_id (nullable, indexed, **not unique**: the organiser's league ID from the import, M10). Unique (official_name_key). `shops.id` is the shop's identity; the league ID is a clue, because one shop can appear under two league IDs and spellings vary under one (`docs/pokedata.md`, Shop; `decisions.md`, 26 Nov).
 
