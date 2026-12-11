@@ -118,6 +118,7 @@ All on 18 Nov 2026, one by one with `curl`, User-Agent `Pre-Flight spike`, appro
 | # | Request | Result | Saved as |
 | --- | --- | --- | --- |
 | 10 | `GET /events/api/_tcg/_country/PT` (by `events:sync`) | 200; the sync created 892 events (826 casual, 50 challenge, 16 cup; no prerelease) and 41 shops | not saved (the trial database holds the import) |
+| 11 | the same, after the identical-twins rule (M10 Slice 13), into a second fresh database (`tournament_preflight_trial2`) | 200; 856 events created | not saved |
 | 10 | 26 Nov 2026: `GET /events/api/_tcg/_country/PT` (User-Agent `Pre-Flight`, approved by Bruno, M10) | 200, 848 events, 812 kept | `pt-tcg-upcoming-2026-11-26.json` |
 
 No error response was produced: invalid filters return `200` with `[]` instead of an error.
@@ -223,6 +224,8 @@ Not every pair is a duplicate, and not every duplicate shares a start time:
 | `casual, cup#` / `casual#, challenge#` / `casual#, cup#` / `casual#, casual#` | 1 each |
 
 **The untitled pairs are pokedata ghosts, not locator entries.** All 38 slots holding two untitled, ID-less events of one type are at two shops: PLAYHUB FARO (34, its daily 15:00 Liga) and PLAGUE LEGACY (4, its Saturday 10:00 Liga). Checked by hand with Bruno on PLAYHUB FARO, Sun 13 Dec 15:00: pokedata has two rows, same league `26092445`, no title, cost or tournament ID; the official locator shows one Liga card, whose page carries `EventDetailGUID=9cad5251-b21a-402a-967b-7c28cb00034d`, one of the two guids. The other (`2a0695b3-2b4a-495b-9c64-2aaf535f4c19`) is no longer on the locator. Plague Legacy, Sat 12 Dec 10:00, the same: the locator shows one Liga (beside the League Challenge), pokedata two. Likely cause: the shop re-created its series and pokedata kept the old copies (question 8). Rule: `decisions.md`, 11 Dec.
+
+**Confirmed after the rule (second run, same day, M10 Slice 13).** 856 events (892 − 38 ghosts + 2 new: one at DECKOUT, one at DRAWSTEP); no untitled twin left; the Liga + named slots unchanged (23 slots: `casual, casual#` 11, `casual, challenge#` 8, four others 1 each); every other shop's count identical. Checked by hand with Bruno: PLAYHUB FARO Fri 18 Dec 15:00 and PLAGUE LEGACY Sat 19 Dec 10:00 each have two pokedata rows, one locator card and one event here, and the locator's `EventDetailGUID` is the guid we kept. On 13 Dec we kept the ghost instead: pokedata does not list the live copy first, so the event adopts whichever twin stays (Slice 12).
 
 **Liga + named event** slots (Liga beside a friendly, Challenge or Cup) are shown as two cards by the locator itself (Plague Legacy, 12 Dec: a Liga and a League Challenge, both 10:00). Still open (`decisions.md`).
 
