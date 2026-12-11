@@ -112,6 +112,12 @@ All on 18 Nov 2026, one by one with `curl`, User-Agent `Pre-Flight spike`, appro
 | 7 | `GET /events/api/_tcg/ftcg/_country/PT` | 200, `[]` | not saved |
 | 8 | website `POST`, Friendly TCG only | 100 friendlies | not saved |
 | 9 | website `POST`, all TCG (body above) | 100 events, page 0 | not saved |
+
+11 Dec 2026 (M10 Slice 11, approved by Bruno): one run of `php artisan events:sync` into a throwaway local database (`tournament_preflight_trial`), so the request went through `PokedataClient` exactly as at night.
+
+| # | Request | Result | Saved as |
+| --- | --- | --- | --- |
+| 10 | `GET /events/api/_tcg/_country/PT` (by `events:sync`) | 200; the sync created 892 events (826 casual, 50 challenge, 16 cup; no prerelease) and 41 shops | not saved (the trial database holds the import) |
 | 10 | 26 Nov 2026: `GET /events/api/_tcg/_country/PT` (User-Agent `Pre-Flight`, approved by Bruno, M10) | 200, 848 events, 812 kept | `pt-tcg-upcoming-2026-11-26.json` |
 
 No error response was produced: invalid filters return `200` with `[]` instead of an error.
@@ -204,7 +210,22 @@ Not every pair is a duplicate, and not every duplicate shares a start time:
 - **An hour apart, one outdated.** Templars, 1 Dec: tournament `26-12-000699` at 19:00 (5€) and an unnamed Liga session at 20:00. The shop's own calendar shows only 19:00, 5€; the Liga session's locator description ("Entrada 6€, 20:00–23:00") looks left over from an older schedule. Our times match each entry exactly (in December Lisbon is UTC, so the conversion cannot add an hour).
 - **Two genuine options.** Ventura Games, 28 Nov 15:00: a paid league event and a free "Learn to play Pokemon" (`26-11-008060`, cost 0), both sanctioned (Bruno).
 
-No rule yet: decided after a trial run of the whole import on real data (`decisions.md`, open question).
+### Trial run, 11 Dec (M10 Slice 11)
+
+59 slots at one shop hold two or three events starting together (24 on 18 Nov):
+
+| Kinds in the slot (`#` = has a tournament ID) | Slots |
+| --- | --- |
+| `casual, casual` (two untitled Liga sessions) | 36 |
+| `casual, casual#` (Liga + named friendly) | 10 |
+| `casual, challenge#` | 7 |
+| `casual, casual, casual#` / `casual, casual, challenge#` | 1 each |
+| `casual, cup#` / `casual#, challenge#` / `casual#, cup#` / `casual#, casual#` | 1 each |
+
+**The untitled pairs are pokedata ghosts, not locator entries.** All 38 slots holding two untitled, ID-less events of one type are at two shops: PLAYHUB FARO (34, its daily 15:00 Liga) and PLAGUE LEGACY (4, its Saturday 10:00 Liga). Checked by hand with Bruno on PLAYHUB FARO, Sun 13 Dec 15:00: pokedata has two rows, same league `26092445`, no title, cost or tournament ID; the official locator shows one Liga card, whose page carries `EventDetailGUID=9cad5251-b21a-402a-967b-7c28cb00034d`, one of the two guids. The other (`2a0695b3-2b4a-495b-9c64-2aaf535f4c19`) is no longer on the locator. Plague Legacy, Sat 12 Dec 10:00, the same: the locator shows one Liga (beside the League Challenge), pokedata two. Likely cause: the shop re-created its series and pokedata kept the old copies (question 8). Rule: `decisions.md`, 11 Dec.
+
+**Liga + named event** slots (Liga beside a friendly, Challenge or Cup) are shown as two cards by the locator itself (Plague Legacy, 12 Dec: a Liga and a League Challenge, both 10:00). Still open (`decisions.md`).
+
 
 ## How far to trust it (M10 check, 26 Nov)
 
@@ -220,6 +241,6 @@ No rule yet: decided after a trial run of the whole import on real data (`decisi
 4. A bare `_tcg` returns VG and GO events too. Is that intended? Could the API accept a friendly option like the website's `ftcg` (for example `_tcg/cups/challenges/pre/ftcg`)?
 5. What `type` and `product` values do prereleases, and the website's `premier` and `mss` filters, have?
 6. Is `when` always the shop's local time? What happens for events in the Azores (UTC−1)?
-7. Is `guid` the official Event Locator GUID, and does it stay the same when an event is edited?
-8. When an event is cancelled or removed from the locator, does it disappear from the API or stay with a status? (`status` is always empty today.)
+7. Is `guid` the official Event Locator GUID, and does it stay the same when an event is edited? *Partly answered (11 Dec): yes, it is the locator's `EventDetailGUID` (PLAYHUB FARO, 13 Dec). Whether it survives an edit is still unknown.*
+8. When an event is cancelled or removed from the locator, does it disappear from the API or stay with a status? (`status` is always empty today.) *Seen 11 Dec: removed events can stay. PLAYHUB FARO's daily Liga and PLAGUE LEGACY's Saturday Liga appear twice, one copy no longer on the locator. Could removed events be dropped, or marked in `status`?*
 9. Tournament `26-12-000699` (Templars Arena Lisboa, 1 Dec 2026) is in the API and sanctioned on its official page, but the official locator's page for the shop does not show it. Have you seen this before? Is one shop under two league IDs (`25092901`, `6243605`) expected?
