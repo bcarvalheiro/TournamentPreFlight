@@ -38,6 +38,7 @@ app/
   Data/Import/        ImportedEvent, SyncReport
   Enums/              EventType, EventStatus, EventSourceKey, SocialProvider
   Notifications/      StillGoingNotification, PossiblyCancelled, SubmissionReviewed
+  Http/Controllers/Admin/  the admin area behind `can:admin` (the `admin` Gate in AppServiceProvider, on users.is_admin): ImportRunController
   Models/ Policies/ Jobs/ Console/Commands/   Laravel defaults (PlayerProfilePolicy: only the owner edits or deletes; EventPolicy: pending and hidden events 404 except for their submitter and admins)
 resources/js/
   pages/              Inertia pages: home, events/show, profiles/*, admin/*

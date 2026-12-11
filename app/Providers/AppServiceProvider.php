@@ -3,11 +3,13 @@
 namespace App\Providers;
 
 use App\Contracts\EventSource;
+use App\Models\User;
 use App\Services\PokedataClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use SocialiteProviders\Discord\Provider as DiscordProvider;
@@ -30,6 +32,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+
+        // The admin area (architecture.md "Admin"): routes behind `can:admin`.
+        Gate::define('admin', fn (User $user): bool => $user->is_admin);
 
         // Discord is a Socialite Providers driver (socialiteproviders.com/Discord).
         Event::listen(function (SocialiteWasCalled $event) {

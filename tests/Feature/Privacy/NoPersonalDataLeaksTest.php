@@ -3,6 +3,7 @@
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Models\Attendance;
 use App\Models\Event;
+use App\Models\ImportRun;
 use App\Models\PlayerProfile;
 use App\Models\User;
 use Illuminate\Support\Arr;
@@ -248,4 +249,19 @@ it('refuses another account the edit page of the family\'s trainers', function (
             ->not->toContain('9988776655')
             ->not->toContain('9988776656');
     });
+});
+
+/*
+ * The admin's import runs page (M10 Slice 9). An admin is another player too
+ * (rule 1); the runs hold no player data today, and this keeps it that way if a
+ * column (payload_sample) ever reaches the page.
+ */
+it('shows an admin no player data on the import runs page', function () {
+    ImportRun::factory()->create();
+    $this->actingAs(User::factory()->create(['is_admin' => true]));
+
+    $response = $this->get(route('admin.import-runs.index'))->assertOk();
+
+    expect($response->inertiaProps('runs'))->toHaveCount(1);
+    expectNoPlayerData($response);
 });
