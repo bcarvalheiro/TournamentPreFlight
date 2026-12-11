@@ -6,6 +6,7 @@ use App\Contracts\EventSource;
 use App\Data\Import\ImportedEvent;
 use App\Data\Import\SyncReport;
 use App\Enums\EventStatus;
+use App\Enums\EventType;
 use App\Models\Event;
 use App\Models\ImportRun;
 use App\Models\Shop;
@@ -157,9 +158,38 @@ final class SyncEvents
             ->get()
             ->keyBy('official_url');
 
+        // Identical twins (decisions.md, 11 Dec): untitled, ID-less events at one shop,
+        // start and type are one event. Keep one per slot, the one we already have
+        // if any, else the first listed; the rest are skipped.
+        /** @var array<string, array{int, ImportedEvent}> $kept slot => [shop id, event] */
+        $kept = [];
+
         foreach ($imported as $importedEvent) {
+            $shopId = $this->shopFor($importedEvent)->id;
+            $slot = $this->isUntitled($importedEvent)
+                ? $this->slotOf($shopId, $importedEvent->startsAt, $importedEvent->type)
+                : "guid|{$importedEvent->guid}";
+
+            if (! isset($kept[$slot]) || (! $byGuid->has($kept[$slot][1]->guid) && $byGuid->has($importedEvent->guid))) {
+                $kept[$slot] = [$shopId, $importedEvent];
+            }
+        }
+
+        // Our untitled events whose own copy is not in tonight's import, by slot: a
+        // twin sent instead takes the event over (its guid), so the source dropping
+        // either copy neither flags the event nor makes a second one.
+        $orphans = Event::query()
+            ->upcoming()
+            ->where('source', $this->source->key())
+            ->whereNull('title')
+            ->whereNull('display_id')
+            ->whereNotIn('official_guid', array_map(fn (ImportedEvent $event): string => $event->guid, $imported))
+            ->get()
+            ->keyBy(fn (Event $event): string => $this->slotOf($event->shop_id, $event->starts_at, $event->type));
+
+        foreach ($kept as $slot => [$shopId, $importedEvent]) {
             $attributes = [
-                'shop_id' => $this->shopFor($importedEvent)->id,
+                'shop_id' => $shopId,
                 'type' => $importedEvent->type,
                 'title' => $importedEvent->title,
                 'starts_at' => $importedEvent->startsAt,
@@ -169,7 +199,8 @@ final class SyncEvents
             ];
 
             $event = $byGuid->get($importedEvent->guid)
-                ?? ($importedEvent->officialUrl === null ? null : $byUrl->get($importedEvent->officialUrl));
+                ?? ($importedEvent->officialUrl === null ? null : $byUrl->get($importedEvent->officialUrl))
+                ?? ($this->isUntitled($importedEvent) ? $orphans->pull($slot) : null);
 
             if ($event === null) {
                 Event::create([
@@ -222,6 +253,23 @@ final class SyncEvents
         ]);
 
         return new SyncReport($created, $updated, $unchanged, $flagged);
+    }
+
+    /**
+     * An event with nothing to tell it from a twin at the same slot: no title
+     * and no tournament ID (the source's standing league sessions).
+     */
+    private function isUntitled(ImportedEvent $event): bool
+    {
+        return $event->title === null && $event->displayId === null;
+    }
+
+    /**
+     * The key identical twins share: shop, start (UTC, to the second) and type.
+     */
+    private function slotOf(int $shopId, CarbonInterface $startsAt, EventType $type): string
+    {
+        return "{$shopId}|{$startsAt->utc()->format('Y-m-d H:i:s')}|{$type->value}";
     }
 
     /**

@@ -464,3 +464,72 @@ describe('matching', function () {
         expect(Event::sole()->status)->toBe(EventStatus::Hidden);
     });
 });
+
+describe('identical twins', function () {
+    /*
+     * pokedata can keep an event the locator removed, beside the live one: same
+     * shop, same minute, no title, no tournament ID, only the guid differs
+     * (trial run, 11 Dec: PLAYHUB FARO, 13 Dec 15:00). Such twins are one event
+     * (decisions.md, 11 Dec), whichever copy the source keeps sending.
+     */
+    beforeEach(function () {
+        $this->ghost = pokedataRow(['guid' => '2a0695b3-2b4a-495b-9c64-2aaf535f4c19', 'when' => '2026-12-13 15:00:00']);
+        $this->live = pokedataRow(['guid' => '9cad5251-b21a-402a-967b-7c28cb00034d', 'when' => '2026-12-13 15:00:00']);
+    });
+
+    it('imports identical twins as one event', function () {
+        fakePokedata([$this->ghost, $this->live]);
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect(Event::count())->toBe(1)
+            ->and($report)->created->toBe(1);
+    });
+
+    it('keeps the event it already has when a twin appears beside it', function () {
+        pokedataAnswersInTurn([[$this->live], [$this->ghost, $this->live]]);
+        app(SyncEvents::class)->handle();
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect(Event::sole()->official_guid)->toBe($this->live['guid'])
+            ->and($report)->created->toBe(0)->updated->toBe(0)->unchanged->toBe(1);
+    });
+
+    it('adopts the twin when its own copy disappears, keeping the answers and no flag', function () {
+        Notification::fake();
+        pokedataAnswersInTurn([[$this->ghost, $this->live], [$this->live]]);
+        app(SyncEvents::class)->handle();
+        $event = Event::sole();
+        Attendance::factory()->create(['event_id' => $event->id]);
+
+        app(SyncEvents::class)->handle();
+
+        expect(Event::sole())
+            ->id->toBe($event->id)
+            ->official_guid->toBe($this->live['guid'])
+            ->possibly_cancelled_at->toBeNull()
+            ->and($event->attendances()->count())->toBe(1);
+        Notification::assertNothingSent();
+    });
+
+    it('never merges events with a title or a tournament ID', function (array $overrides) {
+        fakePokedata([
+            pokedataRow(['guid' => 'aaaaaaaa-0000-0000-0000-000000000001', ...$overrides[0]]),
+            pokedataRow(['guid' => 'aaaaaaaa-0000-0000-0000-000000000002', ...$overrides[1]]),
+        ]);
+
+        app(SyncEvents::class)->handle();
+
+        expect(Event::count())->toBe(2);
+    })->with([
+        'a Liga beside a League Challenge (Plague Legacy, 12 Dec)' => [[
+            [],
+            ['type' => 'League Challenge', 'product' => 'tcg', 'name' => 'League Challenge - Dezembro', 'pokemon_url' => 'https://www.pokemon.com/us/play-pokemon-pokemon-events/26-12-000111/'],
+        ]],
+        'two named friendlies (Ventura Games, 28 Nov)' => [[
+            ['name' => 'Liga Pokémon', 'pokemon_url' => 'https://www.pokemon.com/us/play-pokemon-pokemon-events/26-11-008059/'],
+            ['name' => 'Learn to play Pokemon', 'pokemon_url' => 'https://www.pokemon.com/us/play-pokemon-pokemon-events/26-11-008060/'],
+        ]],
+    ]);
+});
