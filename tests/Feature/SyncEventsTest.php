@@ -411,3 +411,56 @@ describe('abort', function () {
         Notification::assertSentTo($this->admin, SyncAborted::class);
     });
 });
+
+describe('matching', function () {
+    /*
+     * An event we already have is found by guid, then by official URL
+     * (architecture.md "Event import", step 2), and the source takes it over.
+     */
+    it('merges a player-submitted event with the same guid instead of duplicating it', function () {
+        $submitted = Event::factory()->create([
+            'source' => EventSourceKey::Player,
+            'status' => EventStatus::Pending,
+            'official_guid' => pokedataRow()['guid'],
+        ]);
+        Attendance::factory()->count(2)->create(['event_id' => $submitted->id]);
+        fakePokedata([pokedataRow()]);
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect($report)->created->toBe(0)->updated->toBe(1)
+            ->and(Event::sole())
+            ->id->toBe($submitted->id)
+            ->source->toBe(EventSourceKey::Pokedata)
+            ->status->toBe(EventStatus::Listed)
+            ->and($submitted->attendances()->count())->toBe(2);
+    });
+
+    it('matches by official URL when the guid is unknown', function () {
+        $url = 'https://www.pokemon.com/us/play-pokemon-pokemon-events/26-12-000699/';
+        $submitted = Event::factory()->create([
+            'source' => EventSourceKey::Player,
+            'official_guid' => null,
+            'official_url' => $url,
+        ]);
+        fakePokedata([pokedataRow(['pokemon_url' => $url])]);
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect($report->abortedBecause)->toBeNull()
+            ->and($report)->created->toBe(0)->updated->toBe(1)
+            ->and(Event::sole())
+            ->id->toBe($submitted->id)
+            ->official_guid->toBe(pokedataRow()['guid'])
+            ->source->toBe(EventSourceKey::Pokedata);
+    });
+
+    it('keeps a hidden event hidden when it merges', function () {
+        Event::factory()->create(['status' => EventStatus::Hidden, 'official_guid' => pokedataRow()['guid']]);
+        fakePokedata([pokedataRow()]);
+
+        app(SyncEvents::class)->handle();
+
+        expect(Event::sole()->status)->toBe(EventStatus::Hidden);
+    });
+});

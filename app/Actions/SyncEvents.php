@@ -145,10 +145,17 @@ final class SyncEvents
     {
         $created = $updated = $unchanged = 0;
 
-        $existing = Event::query()
+        // An event we already have is found by guid, then by official URL: a
+        // player may have submitted it before the source listed it.
+        $byGuid = Event::query()
             ->whereIn('official_guid', array_map(fn (ImportedEvent $event): string => $event->guid, $imported))
             ->get()
             ->keyBy('official_guid');
+
+        $byUrl = Event::query()
+            ->whereIn('official_url', array_filter(array_map(fn (ImportedEvent $event): ?string => $event->officialUrl, $imported)))
+            ->get()
+            ->keyBy('official_url');
 
         foreach ($imported as $importedEvent) {
             $attributes = [
@@ -161,7 +168,8 @@ final class SyncEvents
                 'display_id' => $importedEvent->displayId,
             ];
 
-            $event = $existing->get($importedEvent->guid);
+            $event = $byGuid->get($importedEvent->guid)
+                ?? ($importedEvent->officialUrl === null ? null : $byUrl->get($importedEvent->officialUrl));
 
             if ($event === null) {
                 Event::create([
@@ -180,7 +188,15 @@ final class SyncEvents
             // answers become unconfirmed and their accounts are asked again. Any other
             // change (title, fee, ID, type) is saved silently.
             // Seen again, so no longer possibly cancelled (cleared silently).
-            $event->fill([...$attributes, 'possibly_cancelled_at' => null]);
+            // A matched player event is taken over by the source: it gets the guid,
+            // and a pending one is listed. Hidden and cancelled were an admin's call.
+            $event->fill([
+                ...$attributes,
+                'official_guid' => $importedEvent->guid,
+                'source' => $this->source->key(),
+                'status' => $event->status === EventStatus::Pending ? EventStatus::Listed : $event->status,
+                'possibly_cancelled_at' => null,
+            ]);
             $isSignificant = $event->isDirty(['starts_at', 'shop_id']);
             $event->isDirty() ? $updated++ : $unchanged++;
 

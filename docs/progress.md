@@ -21,7 +21,7 @@ Decisions approved with the plan (26 Nov, Bruno): the import goes through an `Ev
 - [x] Slice 6: possibly cancelled: flag once with `PossiblyCancelled` to going accounts, answers kept, cleared on return; only listed, upcoming events of this source (`SyncEvents`, `Notifications/PossiblyCancelled.php`; `SyncEventsTest`) · AC3
 - [x] Slice 7: abort on a source exception, empty result, under half the last `ok` run, or an exception while writing (rolled back, reported): no changes, `aborted` row, `SyncAborted` mail to admins; the command prints the reason and fails; a dry run records and mails nothing (`SyncEvents`, `Notifications/SyncAborted.php`, `SyncReport`, `SyncEventsCommand`, `ImportRun`, `architecture.md`, `decisions.md`; `SyncEventsTest`, `SyncEventsCommandTest`) · AC4
   - Changed (Bruno, 11 Dec): no separate `failed` status; every run that changed nothing is `aborted`, its `error` says why, and admins are mailed either way.
-- [ ] Slice 8: matching order guid then URL; a player-submitted event is merged, not duplicated (`SyncEvents`; `SyncEventsTest`) · AC5
+- [x] Slice 8: matching order guid then URL; a player-submitted event is merged, not duplicated (`SyncEvents`; `SyncEventsTest`) · AC5
 - [ ] Slice 9: admin page listing import runs, with the `admin` Gate (`AppServiceProvider`, `routes/web.php`, `Admin/ImportRunController.php`, `pages/admin/import-runs.tsx`, privacy dataset; `Admin/ImportRunsPageTest`)
 - [ ] Slice 10: yearly `is_child` refresh, `profiles:refresh-children`, scheduled 1 January 00:05 Lisbon (`Console/Commands/RefreshChildProfilesCommand.php`, `routes/console.php`; `RefreshChildProfilesTest`)
 - [ ] Slice 11: trial run on real data (one live request, Bruno approves): `events:sync` into the local database, then count shops created, events, same-slot groups and near-duplicates; decide the duplicate rule, and add its slice here if one is needed (`decisions.md` open question) · added 26 Nov (Bruno): build the whole import first, then decide on numbers. Replaces the planned Slice 3b
@@ -721,6 +721,8 @@ Server side: `Public\HomeController` sends `EventCardData` and `ShopFilterData` 
 ## Found along the way
 
 <!-- Problems or ideas outside the current milestone. Each gets a milestone or "later". -->
+
+- **A changed URL that another event already holds aborts the night** (M10 Slice 8): if an event found by guid gets a new `official_url` that an older player event already has, the unique key on `official_url` throws and the whole sync rolls back and aborts (admins are mailed). Rare; decide with Slice 11's real numbers or when M11's moderation merges events. (M11)
 
 - **Touch targets at 40px** (M09 `/review`, ui-reviewer): the kit's `Button` default and `sm` sizes are 36–40px tall, below design.md's 44px: home's row "Going?" buttons, Directions, Copy address, "+ Add a trainer", "← All events", navbar links, Filters and "Any time". Decide once (a 44px default `Button` size, or `min-h-11` where thumbs land) and apply app-wide, not button by button. (M15)
 - **`DeleteTrainerTest` flaky under `--parallel`** (M09 `/review` verify): once in three full runs it timed out at `click('Delete trainer')`, the second opening of the dialog right after Cancel; alone it passed three times out of three. Likely the reopen racing the close animation under load. Try waiting for the dialog to close (`assertMissing('[role=dialog]')`) after Cancel. (M15)
