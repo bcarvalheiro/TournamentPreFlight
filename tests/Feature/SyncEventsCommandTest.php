@@ -33,6 +33,14 @@ it('reports the same counts on a dry run and writes nothing', function () {
         ->and(ImportRun::count())->toBe(0);
 });
 
+it('prints the reason and fails when the sync aborts', function () {
+    fakePokedata([]);
+
+    $this->artisan('events:sync')
+        ->expectsOutputToContain('Aborted: pokedata sent no events')
+        ->assertFailed();
+});
+
 it('runs every night at 03:30 Lisbon time, one run at a time on one server', function () {
     /*
      * The docs do not describe testing a schedule; each task's settings are public

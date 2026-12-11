@@ -150,7 +150,7 @@ erDiagram
         string source "pokedata"
         timestamp started_at
         timestamp finished_at
-        string status "ok, failed, aborted"
+        string status "ok, aborted"
         int events_created "default 0"
         int events_updated "default 0"
         int events_flagged "default 0"
@@ -176,7 +176,7 @@ How to read the lines: `||--o{` is "one to many" (a user owns zero or more profi
 
 **event_reports**: event_id, user_id, type (changed, cancelled, wrong), message. For "Report a change"; the feature is dropped for now (decisions.md, 25 Nov), the table stays unused.
 
-**import_runs**: source, started_at, finished_at, status (ok, failed, aborted), events_created, events_updated, events_flagged, events_unchanged (ints, default 0), error (text, nullable), payload_sample (json, nullable).
+**import_runs**: source, started_at, finished_at, status (ok; aborted when the run changed nothing, with the reason in error), events_created, events_updated, events_flagged, events_unchanged (ints, default 0), error (text, nullable), payload_sample (json, nullable).
 
 Plus the framework tables: sessions, jobs, failed_jobs, cache, notifications (not needed unless database notifications are used).
 
@@ -205,7 +205,7 @@ The sync reads from an `EventSource` (`app/Contracts/EventSource.php`): `key(): 
 
 `SyncEvents` (action), run by `php artisan events:sync {--dry-run}` and scheduled nightly at 03:30 Lisbon:
 
-1. Fetch. On exception, an empty result, or a result less than half the size of the last good run, abort: change nothing, record the run as aborted, notify admins.
+1. Fetch. On exception, an empty result, or a result less than half the size of the last `ok` run of the same source, abort: change nothing, record the run as `aborted` with the reason in `error`, mail every admin (`SyncAborted`). An exception while writing (steps 2–4 run in one transaction) aborts the same way after the rollback, and is also reported to the log. A dry run that would abort records and mails nothing; `events:sync` prints the reason and exits non-zero.
 2. For each imported event, find its shop: one with the same `league_id`, else the same `official_name_key`, else create it. A known shop keeps its name and address; only a missing league ID, district or coordinates is filled in (the first spelling seen wins; an admin's edits stay). Then find an existing event by official_guid, then official_url. Not found: create as `listed`. Found and unchanged: touch `last_seen_at`. Found and changed in starts_at or shop: update (recomputing ends_at from the type's estimate), set `changed_at`, clear `confirmed_at` on its going answers, dispatch `StillGoingNotification` (reason: changed) to the accounts concerned. Other field changes (title, display ID) update silently.
 3. Each listed, upcoming event from this source not seen tonight gets `possibly_cancelled_at` (once) and a `PossiblyCancelled` notification. If it reappears later, the flag is cleared.
 4. Write the `import_runs` row with the counts.

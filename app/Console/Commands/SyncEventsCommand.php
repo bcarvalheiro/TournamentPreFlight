@@ -20,6 +20,12 @@ class SyncEventsCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
         $report = $sync->handle(dryRun: $dryRun);
 
+        if ($report->abortedBecause !== null) {
+            $this->error("Aborted: {$report->abortedBecause}");
+
+            return self::FAILURE;
+        }
+
         $this->table(
             ['Created', 'Updated', 'Unchanged', 'Flagged'],
             [[$report->created, $report->updated, $report->unchanged, $report->flagged]],

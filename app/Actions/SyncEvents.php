@@ -12,6 +12,7 @@ use App\Models\Shop;
 use App\Models\User;
 use App\Notifications\PossiblyCancelled;
 use App\Notifications\StillGoingNotification;
+use App\Notifications\SyncAborted;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -45,11 +46,32 @@ final class SyncEvents
      * Fetches first, outside any transaction, then writes everything in one
      * transaction. A dry run does the whole run and rolls it back, so its counts
      * are exactly what a real run would give (new shops included).
+     *
+     * A run that cannot be trusted changes nothing and is aborted: the source
+     * could not be read, sent no events, or sent under half of the last good
+     * run (a broken feed would otherwise flag the whole calendar), or writing
+     * threw and was rolled back.
      */
     public function handle(bool $dryRun = false): SyncReport
     {
         $startedAt = now();
-        $imported = $this->source->upcoming();
+        $key = $this->source->key()->value;
+
+        try {
+            $imported = $this->source->upcoming();
+        } catch (Throwable $exception) {
+            return $this->abort("{$key} could not be read: {$exception->getMessage()}", $startedAt, $dryRun);
+        }
+
+        if ($imported === []) {
+            return $this->abort("{$key} sent no events", $startedAt, $dryRun);
+        }
+
+        $lastGoodCount = $this->lastGoodRunCount();
+
+        if (count($imported) < $lastGoodCount / 2) {
+            return $this->abort(sprintf('%s sent %d events, under half of the last good run (%d)', $key, count($imported), $lastGoodCount), $startedAt, $dryRun);
+        }
 
         DB::beginTransaction();
 
@@ -57,8 +79,9 @@ final class SyncEvents
             $report = $this->write($imported, $startedAt);
         } catch (Throwable $exception) {
             DB::rollBack();
+            report($exception); // the stack trace goes to the log; the admins get the reason
 
-            throw $exception;
+            return $this->abort("writing failed and was rolled back: {$exception->getMessage()}", $startedAt, $dryRun);
         }
 
         if ($dryRun) {
@@ -79,6 +102,40 @@ final class SyncEvents
         }
 
         return $report;
+    }
+
+    /**
+     * Records the aborted run and mails every admin; a dry run does neither.
+     */
+    private function abort(string $reason, CarbonInterface $startedAt, bool $dryRun): SyncReport
+    {
+        if (! $dryRun) {
+            $run = ImportRun::create([
+                'source' => $this->source->key()->value,
+                'started_at' => $startedAt,
+                'finished_at' => now(),
+                'status' => 'aborted',
+                'error' => $reason,
+            ]);
+
+            Notification::send(User::query()->where('is_admin', true)->get(), new SyncAborted($run));
+        }
+
+        return new SyncReport(0, 0, 0, 0, abortedBecause: $reason);
+    }
+
+    /**
+     * How many events the last ok run of this source received; 0 before any.
+     */
+    private function lastGoodRunCount(): int
+    {
+        $run = ImportRun::query()
+            ->where('source', $this->source->key()->value)
+            ->where('status', 'ok')
+            ->latest('id')
+            ->first();
+
+        return $run === null ? 0 : $run->events_created + $run->events_updated + $run->events_unchanged;
     }
 
     /**

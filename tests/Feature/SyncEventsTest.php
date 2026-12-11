@@ -14,9 +14,12 @@ use App\Models\Shop;
 use App\Models\User;
 use App\Notifications\PossiblyCancelled;
 use App\Notifications\StillGoingNotification;
+use App\Notifications\SyncAborted;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Sleep;
 
 /*
  * The nightly sync (M10, architecture.md "Event import"). It reads whichever
@@ -318,5 +321,93 @@ describe('possibly cancelled', function () {
 
         expect(Event::whereNotNull('possibly_cancelled_at')->count())->toBe(0);
         Notification::assertNothingSent();
+    });
+});
+
+describe('abort', function () {
+    beforeEach(function () {
+        $this->travelTo(CarbonImmutable::parse('2026-11-26 03:30', 'Europe/Lisbon'));
+        $this->admin = User::factory()->create(['is_admin' => true]);
+        $this->player = User::factory()->create();
+    });
+
+    /**
+     * Pokedata rows for distinct events, a day apart.
+     *
+     * @return list<array<string, string>>
+     */
+    function distinctRows(int $count): array
+    {
+        return array_map(fn (int $day): array => pokedataRow([
+            'guid' => sprintf('cccccccc-0000-0000-0000-%012d', $day),
+            'when' => sprintf('2026-12-%02d 15:00:00', $day),
+        ]), range(1, $count));
+    }
+
+    it('changes nothing, records an aborted run and mails the admins', function (Closure $tonight) {
+        Notification::fake();
+        Sleep::fake(); // the client's retry pauses
+        $tonight(); // first sync: three events; the next answer varies
+        app(SyncEvents::class)->handle();
+
+        $report = app(SyncEvents::class)->handle();
+
+        $run = ImportRun::latest('id')->first();
+        expect($report->abortedBecause)->not->toBeNull()
+            ->and(Event::count())->toBe(3)
+            ->and(Event::whereNotNull('possibly_cancelled_at')->count())->toBe(0)
+            ->and($run)
+            ->status->toBe('aborted')
+            ->error->toBe($report->abortedBecause)
+            ->events_flagged->toBe(0);
+        Notification::assertSentTo($this->admin, SyncAborted::class, fn (SyncAborted $notification): bool => $notification->run->is($run));
+        Notification::assertNotSentTo($this->player, SyncAborted::class);
+    })->with([
+        'source unreachable' => fn () => Http::fake([POKEDATA_ENDPOINT => Http::sequence()
+            ->push(distinctRows(3))
+            ->whenEmpty(Http::response('down', 500))]),
+        'empty list' => fn () => pokedataAnswersInTurn([distinctRows(3), []]),
+        'under half the last good run' => fn () => pokedataAnswersInTurn([distinctRows(3), distinctRows(1)]),
+    ]);
+
+    it('accepts a result of exactly half the last good run', function () {
+        Notification::fake();
+        pokedataAnswersInTurn([distinctRows(4), distinctRows(2)]);
+        app(SyncEvents::class)->handle();
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect($report)->abortedBecause->toBeNull()->flagged->toBe(2)
+            ->and(ImportRun::latest('id')->first()->status)->toBe('ok');
+        Notification::assertNotSentTo($this->admin, SyncAborted::class);
+    });
+
+    it('records nothing and mails no one when a dry run would abort', function () {
+        Notification::fake();
+        fakePokedata([]);
+
+        $report = app(SyncEvents::class)->handle(dryRun: true);
+
+        expect($report->abortedBecause)->not->toBeNull()
+            ->and(ImportRun::count())->toBe(0);
+        Notification::assertNothingSent();
+    });
+
+    it('rolls everything back on an exception while writing, reports it and aborts', function () {
+        Notification::fake();
+        Exceptions::fake();
+        fakePokedata([pokedataRow()]);
+        Event::creating(fn () => throw new RuntimeException('Disk full')); // after the shop is created
+
+        $report = app(SyncEvents::class)->handle();
+
+        expect($report->abortedBecause)->toContain('Disk full')
+            ->and(Shop::count())->toBe(0) // the shop created just before is rolled back
+            ->and(Event::count())->toBe(0)
+            ->and(ImportRun::sole())
+            ->status->toBe('aborted')
+            ->error->toContain('Disk full');
+        Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'Disk full');
+        Notification::assertSentTo($this->admin, SyncAborted::class);
     });
 });

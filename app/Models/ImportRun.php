@@ -15,7 +15,7 @@ use Illuminate\Support\Carbon;
  * @property string $source pokedata
  * @property Carbon $started_at
  * @property Carbon $finished_at
- * @property string $status ok, failed or aborted
+ * @property string $status ok, or aborted when the run changed nothing
  * @property int $events_created
  * @property int $events_updated
  * @property int $events_flagged
