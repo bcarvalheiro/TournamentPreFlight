@@ -232,7 +232,7 @@ Simple Inertia pages behind `can:admin` (Gate on `is_admin`): pending submission
 
 ## Environments and CI
 
-- Local: Laravel Herd (PHP), DBngin (MySQL 8.4), Mailpit.
+- Local: Laravel Herd (PHP 8.4, the same as CI and production), DBngin (MySQL 8.4), Mailpit. Xdebug loads only through `herd debug …` and `herd coverage …` (`decisions.md`, 14 Dec); coverage: `herd coverage -d memory_limit=2G vendor/bin/pest --coverage`.
 - CI: GitHub Actions with a MySQL 8.4 service runs `composer verify` on every push and PR.
 - Production: hosting is an open decision. Needs PHP 8.4, MySQL 8.4, a cron for the scheduler, one queue worker, HTTPS.
 
