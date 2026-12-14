@@ -470,9 +470,11 @@ describe('identical twins', function () {
      * pokedata can keep an event the locator removed, beside the live one: same
      * shop, same minute, no title, no tournament ID, only the guid differs
      * (trial run, 11 Dec: PLAYHUB FARO, 13 Dec 15:00). Such twins are one event
-     * (decisions.md, 11 Dec), whichever copy the source keeps sending.
+     * (decisions.md, 11 Dec), whichever copy the source keeps sending. The clock
+     * is the trial run's night, so the twins stay upcoming.
      */
     beforeEach(function () {
+        $this->travelTo(CarbonImmutable::parse('2026-12-11 03:30', 'Europe/Lisbon'));
         $this->ghost = pokedataRow(['guid' => '2a0695b3-2b4a-495b-9c64-2aaf535f4c19', 'when' => '2026-12-13 15:00:00']);
         $this->live = pokedataRow(['guid' => '9cad5251-b21a-402a-967b-7c28cb00034d', 'when' => '2026-12-13 15:00:00']);
     });
