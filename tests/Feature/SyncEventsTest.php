@@ -78,6 +78,37 @@ it('creates and updates nothing on a second run', function () {
         ->events_unchanged->toBe(816);
 });
 
+it('brings in a real second night: new events, the one real edit, nothing flagged', function () {
+    /*
+     * Two saved responses, 8 days apart (docs/pokedata.md, "How far to trust it").
+     * Expected counts worked out from the two files, not from the sync: 94 new
+     * guids, one changed row (Duelos de Honra's League Challenge on 29 Nov, moved
+     * from 15:00 to 14:30), and every event gone since had already happened.
+     */
+    Notification::fake();
+    Http::fake([POKEDATA_ENDPOINT => Http::sequence()
+        ->push(pokedataFixture('2026-11-18'))
+        ->push(pokedataFixture('2026-11-26'))]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-18 03:30', 'Europe/Lisbon'));
+    app(SyncEvents::class)->handle();
+
+    $challenge = Event::firstWhere('official_guid', 'cec6c8b7-8cc9-454d-a494-df2bd32e411f');
+    $account = User::factory()->create();
+    Attendance::factory()->create([
+        'event_id' => $challenge->id,
+        'player_profile_id' => PlayerProfile::factory()->for($account)->create()->id,
+        'confirmed_at' => now(),
+    ]);
+
+    $this->travelTo(CarbonImmutable::parse('2026-11-26 03:30', 'Europe/Lisbon'));
+    $report = app(SyncEvents::class)->handle();
+
+    expect($report)->created->toBe(94)->updated->toBe(1)->unchanged->toBe(717)->flagged->toBe(0)
+        ->and($challenge->fresh()->starts_at->toDateTimeString())->toBe('2026-11-29 14:30:00') // Lisbon is UTC in November
+        ->and($challenge->attendances()->whereNotNull('confirmed_at')->count())->toBe(0);
+    Notification::assertSentTo($account, StillGoingNotification::class, fn (StillGoingNotification $notification): bool => $notification->event->is($challenge));
+});
+
 it('adopts a shop already known by name and city, filling only what it lacks', function () {
     $shop = Shop::factory()->create([
         'name' => 'DECKOUT',
@@ -327,7 +358,7 @@ describe('possibly cancelled', function () {
 describe('abort', function () {
     beforeEach(function () {
         $this->travelTo(CarbonImmutable::parse('2026-11-26 03:30', 'Europe/Lisbon'));
-        $this->admin = User::factory()->create(['is_admin' => true]);
+        [$this->admin, $this->otherAdmin] = User::factory()->count(2)->create(['is_admin' => true]);
         $this->player = User::factory()->create();
     });
 
@@ -360,7 +391,8 @@ describe('abort', function () {
             ->status->toBe('aborted')
             ->error->toBe($report->abortedBecause)
             ->events_flagged->toBe(0);
-        Notification::assertSentTo($this->admin, SyncAborted::class, fn (SyncAborted $notification): bool => $notification->run->is($run));
+        // Every admin, not only one.
+        Notification::assertSentTo([$this->admin, $this->otherAdmin], SyncAborted::class, fn (SyncAborted $notification): bool => $notification->run->is($run));
         Notification::assertNotSentTo($this->player, SyncAborted::class);
     })->with([
         'source unreachable' => fn () => Http::fake([POKEDATA_ENDPOINT => Http::sequence()
