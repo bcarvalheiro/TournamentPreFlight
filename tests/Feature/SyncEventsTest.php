@@ -36,7 +36,7 @@ it('creates every event and its shop once, and records the run', function () {
     expect($report)->created->toBe(816)->updated->toBe(0)->unchanged->toBe(0)->flagged->toBe(0)
         ->and(Event::count())->toBe(816)
         ->and(Event::where('source', EventSourceKey::Pokedata)->where('status', EventStatus::Listed)->count())->toBe(816)
-        ->and(Shop::count())->toBe(39); // 39 leagues; Templars twice for now (pokedata.md, Shop; Slice 11)
+        ->and(Shop::count())->toBe(39); // Templars Arena is two shops, one per league (decisions.md, 16 Dec)
 
     // Templars Arena, Tuesday 1 Dec 19:00 Lisbon, which is 19:00 UTC in winter.
     $event = Event::firstWhere('official_guid', '0d1855b0-3bc3-4141-aee9-ce86601af4cf');

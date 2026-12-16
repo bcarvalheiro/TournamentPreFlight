@@ -198,7 +198,7 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 
 - 8 shops appear with two addresses or two sets of coordinates.
 - So shop name and city alone are not a reliable key. `leagueId` is kept as a candidate; the choice is for M04/M10.
-- **One shop, two league IDs** (M10, 26 Nov): TEMPLARS ARENA in Rio de Mouro appears under league `25092901` and league `6243605`, at the same address and coordinates. The only address with two leagues among 51 addresses and 39 leagues. Addresses are a worse key than leagues: 13 leagues show two spellings of their address (`801 r. de santa catarina, porto…, pt` / `801 rua de santa catarina…`). So the league ID is a clue for matching a shop, not its identity (`decisions.md`, 26 Nov).
+- **One shop, two league IDs** (M10, 26 Nov): TEMPLARS ARENA in Rio de Mouro appears under league `25092901` and league `6243605`, at the same address and coordinates. The only address with two leagues among 51 addresses and 39 leagues. Addresses are a worse key than leagues: 13 leagues show two spellings of their address (`801 r. de santa catarina, porto…, pt` / `801 rua de santa catarina…`). So the league ID is a clue for matching a shop, not its identity (`decisions.md`, 26 Nov). In practice the import keeps them as two shops (`decisions.md`, 16 Dec); Bruno asks the shop.
 
 ## Same shop, same time
 
