@@ -235,7 +235,12 @@ final class SyncEvents
 
             if ($isSignificant) {
                 $event->attendances()->update(['confirmed_at' => null]); // no hooks on Attendance
-                $this->changedEvents[] = $event;
+
+                // Only a listed event asks again: a hidden one's page is closed to
+                // players, and a cancelled one has nothing left to answer.
+                if ($event->status === EventStatus::Listed) {
+                    $this->changedEvents[] = $event;
+                }
             }
         }
 

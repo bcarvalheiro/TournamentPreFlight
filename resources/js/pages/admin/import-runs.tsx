@@ -41,7 +41,10 @@ export default function ImportRuns({ runs }: Props) {
         <>
             <Head title="Import runs" />
             <div className="mx-auto max-w-4xl py-4">
-                <h1 className="font-display text-3xl font-extrabold uppercase">
+                <h1
+                    id="import-runs-title"
+                    className="font-display text-3xl font-extrabold uppercase"
+                >
                     Import runs
                 </h1>
 
@@ -53,23 +56,42 @@ export default function ImportRuns({ runs }: Props) {
                         </EmptyDescription>
                     </Empty>
                 ) : (
-                    // On phones the table scrolls sideways instead of squeezing.
-                    <div className="mt-6 overflow-x-auto rounded-lg border">
+                    // On phones the table scrolls sideways instead of squeezing; the box can
+                    // take keyboard focus so it can be scrolled without a mouse.
+                    <div
+                        role="region"
+                        aria-labelledby="import-runs-title"
+                        tabIndex={0}
+                        className="mt-6 overflow-x-auto rounded-lg border"
+                    >
                         <table className="w-full text-sm">
-                            <thead className="bg-muted text-left text-muted-foreground">
+                            <caption className="sr-only">
+                                Nightly sync runs, newest first
+                            </caption>
+                            <thead className="bg-secondary text-left text-muted-foreground">
                                 <tr>
-                                    <th className="px-3 py-2 font-semibold">
+                                    <th
+                                        scope="col"
+                                        className="px-3 py-2 font-semibold"
+                                    >
                                         Started
                                     </th>
-                                    <th className="px-3 py-2 font-semibold">
+                                    <th
+                                        scope="col"
+                                        className="px-3 py-2 font-semibold"
+                                    >
                                         Source
                                     </th>
-                                    <th className="px-3 py-2 font-semibold">
+                                    <th
+                                        scope="col"
+                                        className="px-3 py-2 font-semibold"
+                                    >
                                         Status
                                     </th>
                                     {COUNTS.map(([key, label]) => (
                                         <th
                                             key={key}
+                                            scope="col"
                                             className="px-3 py-2 text-right font-semibold"
                                         >
                                             {label}
@@ -80,25 +102,35 @@ export default function ImportRuns({ runs }: Props) {
                             <tbody className="divide-y">
                                 {runs.map((run) => (
                                     <tr key={run.id} className="align-top">
-                                        <td className="px-3 py-2 whitespace-nowrap">
-                                            {formatDay(run.startedAt)}{' '}
-                                            {formatTime(run.startedAt)}
-                                        </td>
+                                        <th
+                                            scope="row"
+                                            className="px-3 py-2 text-left font-normal whitespace-nowrap"
+                                        >
+                                            <time dateTime={run.startedAt}>
+                                                {formatDay(run.startedAt)}{' '}
+                                                {formatTime(run.startedAt)}
+                                            </time>
+                                        </th>
                                         <td className="px-3 py-2">
                                             {run.source}
                                         </td>
                                         <td className="px-3 py-2">
-                                            <Badge
-                                                variant={
-                                                    run.status === 'aborted'
-                                                        ? 'destructive'
-                                                        : 'secondary'
-                                                }
-                                            >
-                                                {run.status}
-                                            </Badge>
+                                            {run.status === 'aborted' ? (
+                                                // Outline in the text red: white on red is
+                                                // too faint at badge size (design.md).
+                                                <Badge
+                                                    variant="outline"
+                                                    className="border-red-text text-red-text"
+                                                >
+                                                    Aborted
+                                                </Badge>
+                                            ) : (
+                                                <Badge variant="secondary">
+                                                    OK
+                                                </Badge>
+                                            )}
                                             {run.error !== null && (
-                                                <p className="mt-1 max-w-xs text-xs text-muted-foreground">
+                                                <p className="mt-1 max-w-xs text-sm text-foreground">
                                                     {run.error}
                                                 </p>
                                             )}

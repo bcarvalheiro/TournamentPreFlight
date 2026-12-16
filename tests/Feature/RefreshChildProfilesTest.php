@@ -6,6 +6,7 @@ use App\Notifications\ChildAgedOut;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event as ScheduledTask;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Notification;
 
 /*
@@ -42,7 +43,7 @@ it('turns off is_child for trainers who aged out and emails their parent once', 
         ->and($otherChild->fresh()->is_child)->toBeTrue();
 
     Notification::assertSentToTimes($parent, ChildAgedOut::class, 1);
-    Notification::assertSentTo($parent, ChildAgedOut::class, fn (ChildAgedOut $mail): bool => $mail->names === ['Ana', 'Tiago']);
+    Notification::assertSentTo($parent, ChildAgedOut::class, fn (ChildAgedOut $mail): bool => $mail->profiles->pluck('name')->all() === ['Ana', 'Tiago']);
     Notification::assertNotSentTo($otherParent, ChildAgedOut::class);
 });
 
@@ -61,8 +62,9 @@ it('sends nothing when run again', function () {
 
 it('tells the parent how to give their trainers their own account', function () {
     $parent = User::factory()->create();
+    $trainers = new Collection([childBornIn(2016, $parent, 'Ana'), childBornIn(2016, $parent, 'Tiago')]);
 
-    $mail = (new ChildAgedOut(['Ana', 'Tiago']))->toMail($parent);
+    $mail = (new ChildAgedOut($trainers))->toMail($parent);
     $text = implode(' ', [$mail->subject, ...$mail->introLines, ...$mail->outroLines]);
 
     expect($mail->subject)->toBe('Ana and Tiago can now have their own accounts')
@@ -72,6 +74,15 @@ it('tells the parent how to give their trainers their own account', function () 
         ->toContain('keep them on your account')
         ->not->toMatch('/\d{4}/') // no birth year, no Pokemon Player ID
         ->and($mail->actionUrl)->toBe(route('profiles.index'));
+});
+
+it('keeps the children\'s names out of the queue', function () {
+    // A queued notification is stored as text in the jobs table (and failed_jobs);
+    // models are stored as ids only and read again when the mail is sent.
+    $parent = User::factory()->create();
+    $trainers = new Collection([childBornIn(2016, $parent, 'Zzleak Ana')]);
+
+    expect(serialize(new ChildAgedOut($trainers)))->not->toContain('Zzleak');
 });
 
 it('runs every 1 January at 00:05 Lisbon time, on one server', function () {

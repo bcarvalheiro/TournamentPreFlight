@@ -226,6 +226,21 @@ it('unconfirms the answers and asks each going account once when the start or sh
     'another shop' => [['league' => '99999999', 'shop' => 'CARTA ALTA', 'city' => 'Porto']],
 ]);
 
+it('unconfirms but emails no one when a hidden or cancelled event changes', function (EventStatus $status) {
+    Notification::fake();
+    [$event] = syncedEventWithGoingAccounts(['when' => '2026-12-05 16:00:00']);
+    $event->update(['status' => $status]); // an admin's choice (M11)
+
+    app(SyncEvents::class)->handle();
+
+    expect($event->fresh())->status->toBe($status)->changed_at->not->toBeNull()
+        ->and($event->attendances()->whereNotNull('confirmed_at')->count())->toBe(0);
+    Notification::assertNothingSent(); // its page is closed or says cancelled: nothing to answer
+})->with([
+    'hidden' => EventStatus::Hidden,
+    'cancelled' => EventStatus::Cancelled,
+]);
+
 it('updates a changed title silently', function () {
     Notification::fake();
     [$event] = syncedEventWithGoingAccounts(['name' => 'Winter League']);

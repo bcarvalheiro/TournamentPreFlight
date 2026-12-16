@@ -34,8 +34,8 @@ class StillGoingNotification extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject("Event Updated: Still going to {$this->event->displayTitle()}?")
-            ->line('The start time or shop changed. Check the details and update your answer trainer.')
+            ->subject("Still going to {$this->event->displayTitle()}?")
+            ->line('The start time or shop changed. Check the details and update your answer.')
             ->action('See the event', route('events.show', ['event' => $this->event, 'slug' => $this->event->slug()]));
     }
 }

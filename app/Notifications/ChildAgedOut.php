@@ -2,8 +2,10 @@
 
 namespace App\Notifications;
 
+use App\Models\PlayerProfile;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Arr;
@@ -20,9 +22,12 @@ class ChildAgedOut extends Notification implements ShouldQueue
     use Queueable;
 
     /**
-     * @param  list<string>  $names  the aged-out trainers on this account
+     * Models, not names: a queued notification is stored as text, and models are
+     * stored as ids only (SerializesModels), so no name sits in the jobs table.
+     *
+     * @param  Collection<int, PlayerProfile>  $profiles  the aged-out trainers on this account
      */
-    public function __construct(public array $names) {}
+    public function __construct(public Collection $profiles) {}
 
     /**
      * @return array<int, string>
@@ -34,8 +39,9 @@ class ChildAgedOut extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $who = Arr::join($this->names, ', ', ' and ');
-        $isOne = count($this->names) === 1;
+        $names = array_values($this->profiles->map(fn (PlayerProfile $profile): string => $profile->name)->all());
+        $who = Arr::join($names, ', ', ' and ');
+        $isOne = count($names) === 1;
 
         return (new MailMessage)
             ->subject($isOne ? "{$who} can now have their own account" : "{$who} can now have their own accounts")

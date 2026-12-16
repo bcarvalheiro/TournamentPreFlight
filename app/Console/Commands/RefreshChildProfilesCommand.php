@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\PlayerProfile;
 use App\Notifications\ChildAgedOut;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Collection;
 
 /**
  * Yearly, on 1 January (routes/console.php): `is_child` is computed on save,
@@ -37,8 +38,7 @@ class RefreshChildProfilesCommand extends Command
 
         // One email per account, naming all its trainers (twins).
         foreach ($agedOut->groupBy('user_id') as $profiles) {
-            $names = array_values($profiles->map(fn (PlayerProfile $profile): string => $profile->name)->all());
-            $profiles->first()?->user->notify(new ChildAgedOut($names));
+            $profiles->first()?->user->notify(new ChildAgedOut(new Collection($profiles->values()->all())));
         }
 
         $this->info("Aged out: {$agedOut->count()}");
