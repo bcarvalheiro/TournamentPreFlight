@@ -40,6 +40,7 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     protected $attributes = [
         'notification_settings' => '{"reminders":true}',
+        'is_admin' => false,
     ];
 
     /**

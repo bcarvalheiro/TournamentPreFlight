@@ -26,6 +26,7 @@ It is **a headcount, not a registration**. It reserves no seat, takes no payment
 - Profile fields: name, Pokemon Player ID (POP ID), birth year. All required.
 - Pokemon Player ID (POP ID): digits only, unique across the app. Exact length is unconfirmed (see `decisions.md`); validate 1–10 digits until confirmed.
 - A profile whose birth year means the person may be under 13 at some point this calendar year (they turn 13 or younger) is a child profile. Only the birth year is known, so someone turning 13 this year counts as a child all year: asking for consent too often is harmless, too rarely is not. Creating one requires the parent to tick a consent statement; the time and the account are stored.
+- A child who turns 13 or older stays on the parent's account. On 1 January the parent gets one email: the trainer can now have their own account; to give them one, the parent deletes the trainer and the teen signs up and adds themselves with their Pokemon Player ID (POP ID). Going answers already given are not moved. Keeping the trainer is fine.
 - No divisions (Junior, Senior, Masters) and no seasons: Pre-Flight does not use them. Birth year is kept only to tell child profiles apart.
 
 ## Events

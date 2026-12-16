@@ -16,7 +16,7 @@
 
 ## Code layout
 
-Laravel defaults first, plus Actions and Services. KISS: no domain or module folders, no repositories, no interface until there are two implementations. Anything outside this layout needs Bruno's approval and a line in `decisions.md`.
+Laravel defaults first, plus Actions and Services. KISS: no domain or module folders, no repositories, no interface until there are two implementations, except `EventSource` (Bruno, 26 Nov: the import source must be replaceable). Anything outside this layout needs Bruno's approval and a line in `decisions.md`.
 
 ```
 app/
@@ -29,14 +29,16 @@ app/
   Actions/            one class per operation that changes state, one public `handle()` method; called from
                       controllers, jobs and commands: SignInWithSocialAccount, CreateUserFromSocialIdentity, RevokeUnprovenAccess, SetAttendance, CreatePlayerProfile,
                       UpdatePlayerProfile, ApproveSubmission, SyncEvents
+  Contracts/          interfaces, only where Bruno approved one: EventSource (the import's source)
   Services/           talks to the outside world, or logic several Actions reuse, with no state of its own:
-                      PokedataClient
+                      PokedataClient (implements EventSource)
   Data/Public/        the ONLY shapes sent to other players: EventCardData, EventPageData, ShopFilterData
   Data/Private/       shapes sent only to the account that owns the data (never to other players):
                       OwnProfileData, OwnAttendanceData
   Data/Import/        ImportedEvent, SyncReport
   Enums/              EventType, EventStatus, EventSourceKey, SocialProvider
-  Notifications/      StillGoingNotification, PossiblyCancelled, SubmissionReviewed
+  Notifications/      StillGoingNotification, PossiblyCancelled, SubmissionReviewed, ChildAgedOut
+  Http/Controllers/Admin/  the admin area behind `can:admin` (the `admin` Gate in AppServiceProvider, on users.is_admin): ImportRunController
   Models/ Policies/ Jobs/ Console/Commands/   Laravel defaults (PlayerProfilePolicy: only the owner edits or deletes; EventPolicy: pending and hidden events 404 except for their submitter and admins)
 resources/js/
   pages/              Inertia pages: home, events/show, profiles/*, admin/*
@@ -105,6 +107,7 @@ erDiagram
         string name
         string address "nullable"
         string city
+        string league_id "nullable, indexed, not unique: a clue from the import"
         string district "nullable"
         decimal latitude "nullable, 9,6"
         decimal longitude "nullable, 9,6"
@@ -148,7 +151,7 @@ erDiagram
         string source "pokedata"
         timestamp started_at
         timestamp finished_at
-        string status "ok, failed, aborted"
+        string status "ok, aborted"
         int events_created "default 0"
         int events_updated "default 0"
         int events_flagged "default 0"
@@ -164,9 +167,9 @@ How to read the lines: `||--o{` is "one to many" (a user owns zero or more profi
 
 **social_accounts**: user_id, provider (google, discord, x; apple in M13; cast to the `SocialProvider` enum), provider_user_id, provider_email (nullable). Unique (provider, provider_user_id).
 
-**player_profiles**: user_id (owner), name, pop_id (the Pokemon Player ID, or POP ID, shown as "Pokemon Player ID"; string of digits, unique), birth_year (smallint), is_child (bool, computed on every model save: current Lisbon year minus birth year is 13 or less), consent_given_at (nullable, required when is_child), consent_by_user_id (nullable). Soft deletes: no; deletion cascades to attendances.
+**player_profiles**: user_id (owner), name, pop_id (the Pokemon Player ID, or POP ID, shown as "Pokemon Player ID"; string of digits, unique), birth_year (smallint), is_child (bool, computed on every model save: current Lisbon year minus birth year is 13 or less; refreshed every 1 January 00:05 Lisbon by `profiles:refresh-children`, which saves each child profile and emails the parent of any who aged out, `ChildAgedOut`), consent_given_at (nullable, required when is_child), consent_by_user_id (nullable). Soft deletes: no; deletion cascades to attendances.
 
-**shops** (a host shop; not a shop account): name, address (nullable), city, district (nullable; M10 fills it from pokedata's `state`), latitude and longitude (nullable `decimal(9,6)`, cast to float; M10 fills them from pokedata; the event page's map and directions, M09), official_name_key (normalized name + city, for matching imported events). Unique (official_name_key). Name + city is not reliable for pokedata (spellings vary, `docs/pokedata.md`); the pokedata `league` ID is the candidate key, decided in M10.
+**shops** (a host shop; not a shop account): name, address (nullable), city, district (nullable; M10 fills it from pokedata's `state`), latitude and longitude (nullable `decimal(9,6)`, cast to float; M10 fills them from pokedata; the event page's map and directions, M09), official_name_key (lower-case "name|city", for matching imported events), league_id (nullable, indexed, **not unique**: the organiser's league ID from the import, M10). Unique (official_name_key). `shops.id` is the shop's identity; the league ID is a clue, because one shop can appear under two league IDs and spellings vary under one (`docs/pokedata.md`, Shop; `decisions.md`, 26 Nov).
 
 **events**: shop_id, source (pokedata, player), official_guid (nullable, unique; pokedata's `guid`), official_url (nullable, unique), display_id (official tournament ID, nullable), type (casual, prerelease, challenge, cup), title (nullable), cost_cents (nullable unsigned int: the entry fee in euro cents, 0 for free, null when unknown; M10 parses pokedata's free-text `cost`; shown "15 €" / "6,50 €" on the event page, M09), starts_at, ends_at (always the type's estimate from `EventType::estimatedHours()`; written by the model's `saving` hook, recomputed whenever starts_at or type changes), status (pending, listed, hidden, cancelled), possibly_cancelled_at (nullable), last_seen_at (nullable, set by sync), changed_at (nullable, last significant change), added_by_user_id (nullable), moderation_note (nullable). Index (status, ends_at, starts_at).
 
@@ -174,7 +177,7 @@ How to read the lines: `||--o{` is "one to many" (a user owns zero or more profi
 
 **event_reports**: event_id, user_id, type (changed, cancelled, wrong), message. For "Report a change"; the feature is dropped for now (decisions.md, 25 Nov), the table stays unused.
 
-**import_runs**: source, started_at, finished_at, status (ok, failed, aborted), events_created, events_updated, events_flagged, events_unchanged (ints, default 0), error (text, nullable), payload_sample (json, nullable).
+**import_runs**: source, started_at, finished_at, status (ok; aborted when the run changed nothing, with the reason in error), events_created, events_updated, events_flagged, events_unchanged (ints, default 0), error (text, nullable), payload_sample (json, nullable).
 
 Plus the framework tables: sessions, jobs, failed_jobs, cache, notifications (not needed unless database notifications are used).
 
@@ -195,16 +198,16 @@ Computed with `withCount` on attendances. No denormalised counter in v1. If the 
 
 ## Event import
 
-There is one source, so there is no source interface (KISS; add one only when a second source exists). Player-submitted events do not go through the import.
+The sync reads from an `EventSource` (`app/Contracts/EventSource.php`): `key(): EventSourceKey` says which source it is (written to `events.source` and `import_runs.source`), and `upcoming(): list<ImportedEvent>` returns every upcoming TCG event in Portugal, or throws when the source cannot be read. `AppServiceProvider` binds it to `PokedataClient`, today's only source; replacing pokedata means a new class that maps its own format to `ImportedEvent` and a change to that one binding. `SyncEvents` knows only the contract. Player-submitted events do not go through the import.
 
-`PokedataClient` (service) has one public method, `upcoming(): list<ImportedEvent>`. It uses Laravel's HTTP client with `->throw()`, so a failed request raises an exception, and maps the real response (fields recorded in the M03 spike in `docs/pokedata.md`) to `ImportedEvent`. It requests `_tcg/_country/PT` and keeps only `nonpremier TCG`, or `League Challenge`/`League Cup` with `product: tcg` (a bare `_tcg` also returns VG and GO events; filter contract in `docs/pokedata.md`); every other type is dropped, so prereleases join the filter once their pokedata `type` is known. Tests use `Http::fake()` with the fixtures.
+`PokedataClient` (service, implements `EventSource`) reads `services.pokedata.url`. It uses Laravel's HTTP client with `->throw()`, so a failed request raises an exception, and maps the real response (fields recorded in the M03 spike in `docs/pokedata.md`) to `ImportedEvent`. It requests `_tcg/_country/PT` and keeps only `nonpremier TCG`, or `League Challenge`/`League Cup` with `product: tcg` (a bare `_tcg` also returns VG and GO events; filter contract in `docs/pokedata.md`); every other type is dropped, so prereleases join the filter once their pokedata `type` is known. Tests use `Http::fake()` with the fixtures.
 
-`ImportedEvent` is a plain readonly object: guid, officialUrl (nullable), displayId (nullable), type, title (nullable), startsAt (UTC CarbonImmutable), shopName, shopAddress, city, leagueId. No end time: pokedata has none.
+`ImportedEvent` is a plain readonly object in no source's format: guid, officialUrl (nullable), displayId (nullable), type, title (nullable), startsAt (UTC CarbonImmutable), shopName, shopAddress, city, leagueId. No end time: pokedata has none.
 
 `SyncEvents` (action), run by `php artisan events:sync {--dry-run}` and scheduled nightly at 03:30 Lisbon:
 
-1. Fetch. On exception, an empty result, or a result less than half the size of the last good run, abort: change nothing, record the run as aborted, notify admins.
-2. For each imported event, find an existing one by official_guid, then official_url. Not found: create as `listed`. Found and unchanged: touch `last_seen_at`. Found and changed in starts_at or shop: update (recomputing ends_at from the type's estimate), set `changed_at`, clear `confirmed_at` on its going answers, dispatch `StillGoingNotification` (reason: changed) to the accounts concerned. Other field changes (title, display ID) update silently.
+1. Fetch. On exception, an empty result, or a result less than half the size of the last `ok` run of the same source, abort: change nothing, record the run as `aborted` with the reason in `error`, mail every admin (`SyncAborted`). An exception while writing (steps 2–4 run in one transaction) aborts the same way after the rollback, and is also reported to the log. A dry run that would abort records and mails nothing; `events:sync` prints the reason and exits non-zero.
+2. For each imported event, find its shop: one with the same `league_id`, else the same `official_name_key`, else create it. A known shop keeps its name and address; only a missing league ID, district or coordinates is filled in (the first spelling seen wins; an admin's edits stay). Identical twins (decisions.md, 11 Dec) come first: untitled events with no tournament ID at the same shop, start and type are one event; one is kept per slot (the one we already have, else the first listed) and the rest are skipped. Then find an existing event by official_guid, then official_url, then (untitled, no tournament ID only) our upcoming event in the same slot whose guid is not in tonight's import, which takes the twin's guid, so the source dropping either copy neither flags it nor makes a second card. Found, the source takes it over: it gets the guid and `source`, and a `pending` event (submitted by a player) becomes `listed`; `hidden` and `cancelled` stay. Not found: create as `listed`. Found and unchanged: touch `last_seen_at`. Found and changed in starts_at or shop: update (recomputing ends_at from the type's estimate), set `changed_at`, clear `confirmed_at` on its going answers, dispatch `StillGoingNotification` (reason: changed) to the accounts concerned, only when the event is listed (a hidden event's page is closed to players; a cancelled one has nothing to answer). Other field changes (title, display ID) update silently.
 3. Each listed, upcoming event from this source not seen tonight gets `possibly_cancelled_at` (once) and a `PossiblyCancelled` notification. If it reappears later, the flag is cleared.
 4. Write the `import_runs` row with the counts.
 
@@ -229,7 +232,7 @@ Simple Inertia pages behind `can:admin` (Gate on `is_admin`): pending submission
 
 ## Environments and CI
 
-- Local: Laravel Herd (PHP), DBngin (MySQL 8.4), Mailpit.
+- Local: Laravel Herd (PHP 8.4, the same as CI and production), DBngin (MySQL 8.4), Mailpit. Xdebug loads only through `herd debug …` and `herd coverage …` (`decisions.md`, 14 Dec); coverage: `herd coverage -d memory_limit=2G vendor/bin/pest --coverage`.
 - CI: GitHub Actions with a MySQL 8.4 service runs `composer verify` on every push and PR.
 - Production: hosting is an open decision. Needs PHP 8.4, MySQL 8.4, a cron for the scheduler, one queue worker, HTTPS.
 

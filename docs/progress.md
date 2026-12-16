@@ -4,9 +4,33 @@ Claude updates this file at the end of every session (`/wrap-up`). Read it at th
 
 ## Current
 
-- **Milestone**: M09 · Event page (review).
-- **Branch**: m09-event-page
-- **State**: all slices done, `/review` fixes in, `composer verify` green (25 Nov). Next: Bruno pushes and opens the PR; then M10.
+- **Milestone**: M10 · Nightly import and sync (review).
+- **Branch**: m10-import-sync
+- **State**: every slice done, `/rethink-tests` and `/review` done, `composer verify` green (16 Dec). Next: open the PR; then M11.
+
+### Plan (M10)
+
+Decisions approved with the plan (26 Nov, Bruno): the import goes through an `EventSource` interface (`key()`, `upcoming(): list<ImportedEvent>`) in a new `app/Contracts/` folder. `PokedataClient` implements it and is bound in `AppServiceProvider`. This supersedes "no source interface" (18 Nov). `ImportedEvent` is source-neutral. Rule 6 is reworded: the sync writes to events and their shops, and unconfirms answers on a significant change. Config key `services.pokedata.url` approved. Fetch as settled in M03: one `GET _tcg/_country/PT`, filtered in code. Recommended, part of the approved plan: shops matched by a new `shops.league_id`, then `official_name_key`; shop details written once (first spelling and coordinates win); `aborted` (refused before writing) vs `failed` (exception while writing, rolled back), collapsed into one `aborted` in Slice 7 (Bruno, 11 Dec); abort threshold against the last `ok` run of the same source; a merged player event takes `source = pokedata` and pending→listed; `event_changes` deferred to M12; `payload_sample` left null. The `admin` Gate came in M10 (Slice 9, Bruno's OK, 11 Dec).
+
+- [x] Slice 1: `EventSource` contract and `PokedataClient::upcoming()`: one GET with `throw()`, the TCG filter, mapping to `ImportedEvent` (startsAt Lisbon→UTC, generic URL → null) (`app/Contracts/EventSource.php`, `Services/PokedataClient.php`, `Data/Import/ImportedEvent.php`, `AppServiceProvider`, `config/services.php`, `CLAUDE.md` rule 6, `decisions.md`, `architecture.md`, M10 milestone file; `PokedataClientTest`) · AC6, AC8
+- [x] Slice 2: pokedata extras: `costCents` from free-text `cost`, `district` from `state` with accents restored, `latitude`/`longitude` (`PokedataClient`, `ImportedEvent`, `pokedata.md`; `PokedataClientTest` datasets)
+- [x] Slice 2b: `PokedataClient` hardening: retry only on connection errors and 5xx, reject a response that is not a list (Larastan-clean), `Sleep::fake()` in failure tests, a row without `cost`/`state`/coordinates still imports (`PokedataClient`; `PokedataClientTest`) · added 26 Nov after Bruno's own changes (retry, timeout, list check)
+- [x] Slice 3a: `SyncEvents` creates events and shops (shop found by `shops.league_id`, a non-unique clue, then name + city), a second run changes nothing, `ok` `import_runs` row; any `EventSource` works (migration, `Shop`, `ShopFactory`, `Actions/SyncEvents.php`, `Data/Import/SyncReport.php`, `tests/Pest.php` helpers, `architecture.md`; `SyncEventsTest`) · AC1 · split from Slice 3 (26 Nov): one shop can have two league IDs, so league_id is not unique
+- [x] Slice 4: `events:sync {--dry-run}` prints counts, dry run writes nothing; scheduled 03:30 Europe/Lisbon, `withoutOverlapping`, `onOneServer` (`Console/Commands/SyncEventsCommand.php`, `routes/console.php`; `SyncEventsCommandTest`) · AC7
+- [x] Slice 5: significant change (start or shop) updates, sets `changed_at`, unconfirms answers, queues `StillGoingNotification` once per account; title and other fields update silently (`SyncEvents`, `Notifications/StillGoingNotification.php`; `SyncEventsTest`) · AC2
+- [x] Slice 6: possibly cancelled: flag once with `PossiblyCancelled` to going accounts, answers kept, cleared on return; only listed, upcoming events of this source (`SyncEvents`, `Notifications/PossiblyCancelled.php`; `SyncEventsTest`) · AC3
+- [x] Slice 7: abort on a source exception, empty result, under half the last `ok` run, or an exception while writing (rolled back, reported): no changes, `aborted` row, `SyncAborted` mail to admins; the command prints the reason and fails; a dry run records and mails nothing (`SyncEvents`, `Notifications/SyncAborted.php`, `SyncReport`, `SyncEventsCommand`, `ImportRun`, `architecture.md`, `decisions.md`; `SyncEventsTest`, `SyncEventsCommandTest`) · AC4
+  - Changed (Bruno, 11 Dec): no separate `failed` status; every run that changed nothing is `aborted`, its `error` says why, and admins are mailed either way.
+- [x] Slice 8: matching order guid then URL; a player-submitted event is merged, not duplicated (`SyncEvents`; `SyncEventsTest`) · AC5
+- [x] Slice 9: admin page listing import runs, with the `admin` Gate (`AppServiceProvider`, `routes/web.php`, `Admin/ImportRunController.php`, `pages/admin/import-runs.tsx`, privacy dataset; `Admin/ImportRunsPageTest`)
+  - Changed (11 Dec): `User` gets `is_admin => false` in `$attributes` (Bruno): a just-created user had `is_admin` null, which the Gate's `bool` return refused. No Data class: import runs hold no player data; the controller builds the shape.
+- [x] Slice 10: yearly `is_child` refresh, `profiles:refresh-children`, scheduled 1 January 00:05 Lisbon: trainers who aged out get `is_child` off and their parent one `ChildAgedOut` email (how to give them their own account: delete the trainer, the teen signs up and adds themselves; or keep them) (`Console/Commands/RefreshChildProfilesCommand.php`, `Notifications/ChildAgedOut.php`, `routes/console.php`, `product.md`, `decisions.md`, `architecture.md`; `RefreshChildProfilesTest`)
+  - Changed (Bruno, 11 Dec): aged-out trainers stay on the parent's account until the parent deletes them; the routine emails the parent instead of moving anything. No "move to their own account" flow.
+- [x] Slice 11: trial run on real data (one live request, Bruno approves): `events:sync` into the local database, then count shops created, events, same-slot groups and near-duplicates; decide the duplicate rule, and add its slice here if one is needed (`decisions.md` open question) · added 26 Nov (Bruno): build the whole import first, then decide on numbers. Replaces the planned Slice 3b
+  - Done with Bruno (11 Dec), step by step: one live request into a separate `tournament_preflight_trial` database; 892 events, 41 shops, 59 same-slot groups. The 38 untitled twins (PLAYHUB FARO 34, PLAGUE LEGACY 4) are pokedata ghosts, checked against the locator by hand; pokedata's guid is the locator's `EventDetailGUID` (`pokedata.md`, `decisions.md`). Liga + named event slots stay open.
+- [x] Slice 12: identical twins become one event: same shop, start and type, no title and no tournament ID; the event keeps its own guid when present, else adopts a twin's, so the source dropping either copy neither flags it nor makes a second card (`SyncEvents`; `SyncEventsTest`) · decided 11 Dec (Bruno) after Slice 11
+- [x] Slice 13: second trial run (one live request, Bruno approves) into a fresh trial database: about 854 events (892 − 38), the twin query returns nothing, Liga + named slots unchanged, and one more three-way check (locator, pokedata, import) at PLAYHUB FARO and PLAGUE LEGACY · added 11 Dec (Bruno: confirm the results thoroughly)
+  - Done with Bruno (11 Dec) in a second database, `tournament_preflight_trial2`, keeping the first for a shop-by-shop comparison: 856 events (892 − 38 ghosts + 2 new), 0 twins, Liga + named slots 23 as predicted, only PLAYHUB FARO (−34), PLAGUE LEGACY (−4), DECKOUT (+1) and DRAWSTEP (+1) differ. Three-way check on 18 and 19 Dec: one event each, and the guid we kept is the locator's (`pokedata.md`). The two trial databases can be dropped.
 
 ### Plan (M09)
 
@@ -103,8 +127,8 @@ Decisions approved with the plan (24 Nov): body `{profiles: {id: bool}}`; `SetAt
 | M06 | Sign in: email and password, Google, Discord, X | done | PR #8 merged |
 | M07 | Player profiles | done | PR #9 merged |
 | M08 | "I'm going" | done | PR #10 merged. "and Maybe" dropped: no maybe (decisions.md, 19 Nov) |
-| M09 | Event page | review | Report a change dropped (decisions.md, 25 Nov) |
-| M10 | Nightly import and sync | todo | |
+| M09 | Event page | done | PR #11 merged. Report a change dropped (decisions.md, 25 Nov) |
+| M10 | Nightly import and sync | review | Behind an `EventSource` interface (Bruno, 26 Nov). Trial runs on real data (11 Dec) |
 | M11 | Submitted events and admin | todo | |
 | M12 | Email notifications | todo | |
 | M13 | Apple login | todo | Discord moved to M06 |
@@ -116,6 +140,35 @@ Status values: todo, in progress, review, done.
 ## Session log
 
 <!-- Newest first. One entry per session: date, milestone, what was done, what is left, anything surprising. -->
+
+### 2026-11-26/12-16 · M10 · Nightly import and sync
+
+**Outcome.** Real Portuguese events arrive every night. At 03:30 Lisbon `events:sync` reads pokedata.ovh through an `EventSource` contract (one request, TCG only, Lisbon times stored in UTC, fee, district and coordinates read), finds or creates each shop (league ID, then name + city), and creates or updates each event (guid, then official URL, which also merges a player's submission). A new start or shop unconfirms the answers and asks the going accounts again (listed events only); an event that disappears is flagged "possibly cancelled" once and cleared when it comes back. A run that can't be trusted (source down, empty, under half the last good run, or a write error) changes nothing, is recorded as `aborted` and mails every admin. Identical untitled twins, pokedata ghosts found on real data, are one event that adopts whichever copy stays. `--dry-run` shows the counts and writes nothing. Admins see the runs at `/admin/import-runs` (the new `admin` Gate). Every 1 January a routine turns off `is_child` for trainers who turned 13 and emails their parent how to give them their own account. All eight acceptance criteria have automated tests.
+
+**Commits** (`git log --oneline main..HEAD`, oldest first):
+- `73c6018` plan · `c6a6486` `EventSource` and `PokedataClient` (Slice 1) · `87bfcde` fee, district, coordinates (Slice 2) · `2d0d6f3` pokedata trust check, duplicate rule deferred · `69b950e` client hardening (2b)
+- `96f39cc` sync events and shops (3a) · `b4662ea` `events:sync`, dry run, schedule (4) · `f13258b` significant change (5) · `5614e16` possibly cancelled (6) · `0650f1a` abort and admin mail (7)
+- `de66979` merge into an event we already have (8) · `c25ab1d` admin Gate and import runs page (9) · `611f110` yearly child refresh (10)
+- `de897c6` trial run on real data (11) · `df6efaa` identical twins (12) · `c972fb1` second trial run (13)
+- `6753436` twin tests' clock (Bruno) · `e8ed489` PHP 8.4 alignment, `/rethink-tests` checks (Bruno)
+- `dd931eb` Templars stays two shops · `dc44a55` `/rethink-tests` additions · `559deeb` `/review` fixes
+
+**Problems and how they were solved.**
+- `is_admin` was `null` on a just-created user, which the Gate's `bool` return refused: `User::$attributes` now defaults it to `false` (Bruno).
+- Larastan refused `pluck()` (mixed) and `values()->all()` (not provably a list) for the aged-out names: built with `array_values(map(fn): string)`; later replaced by passing the models.
+- The twin tests used 13 Dec as "upcoming" and failed after that day: Bruno pinned their clock (`6753436`). Lesson: a test with a calendar date travels to a fixed time.
+- The trial run needed a database the sync could write to without flagging the demo events: a separate `tournament_preflight_trial` (and `…_trial2`), chosen with an environment prefix; plain `migrate` on a new name, never `migrate:fresh`, so a forgotten prefix cannot wipe the dev data.
+- The admin table header was grey on the same grey (`bg-muted` is the text grey in this theme, not a light tint): found by the ui-reviewer, now `bg-secondary`.
+
+**Trial runs (Slices 11 and 13, with Bruno, step by step).** 892 events at 41 shops; 59 same-slot groups. My first guess (Templars' two leagues) was wrong: 38 slots were one untitled Liga twice at two shops, PlayHub Faro and Plague Legacy. Checked by hand against the official locator: one card there, two rows in pokedata, and the locator's `EventDetailGUID` is one of pokedata's guids. So pokedata's guid is the locator's own ID (matching question settled), and pokedata keeps events the locator removed (ghosts; "possibly cancelled" fires less than hoped). Rule A (Bruno): identical twins become one event. The second run confirmed it: 856 events, 0 twins, only those two shops changed besides 2 new events, and on 18 and 19 Dec the guid kept was the locator's.
+
+**`/rethink-tests`.** Templars was checked on the trial data: two shops, contrary to the 26 Nov decision; kept as two (Bruno asks the shop), comment and docs corrected. Added: every admin must get the abort mail (two admins); a test over two real nights (the unused 26 Nov fixture) whose counts, 94 / 1 / 717 / 0, were worked out from the files, not from the sync. Deferred: the hidden-twin case. Skipped: a test of the 60-row limit; `pokedataFixture()` in two client tests (optional).
+
+**`/review`** (code-reviewer, privacy-guard, ui-reviewer). No player data leaks. Fixed in one pass: the unreadable admin table header, the table's accessibility (keyboard-scrollable region, caption, column and row headers, a readable "Aborted" badge and error text); "Still going?" mails only for listed events (a hidden event's page is closed, a cancelled one has nothing to answer); `ChildAgedOut` carries the profiles, so the queue stores ids, not children's names; the mail's "answer trainer" typo. Not fixed, by choice (Bruno: "we over-engineered on this one"): a hidden twin adopted by its twin (admins can't hide until M11), and the optional items (dry-run assertions, mails after the commit not isolated, a pending event taken over by URL setting `changed_at`, the abort threshold counting before dedupe).
+
+**Left.** Bruno writes to the pokedata author (ghosts, questions 7 and 8) and asks Templars about its two leagues. Open: a Liga beside a named event at one slot (`decisions.md`). The two trial databases can be dropped.
+
+**Surprising.** The data source, not the code, held most of the work: the doubling came from pokedata, not the locator, and only checking one concrete day in three places (locator, pokedata, our import) showed it. A guess written down without that check would have been wrong.
 
 ### 2026-11-25 · M09 · Event page
 
@@ -704,6 +757,12 @@ Server side: `Public\HomeController` sends `EventCardData` and `ShopFilterData` 
 
 <!-- Problems or ideas outside the current milestone. Each gets a milestone or "later". -->
 
+- **A hidden twin is not adopted** (M10 `/review`): the twin adoption only looks at listed events, so if an admin hides an untitled Liga and pokedata later drops that copy but keeps its twin, the twin arrives as a new listed card. Admins cannot hide events until M11; look at it there. (M11)
+- **A pending event taken over by URL sets `changed_at`** when the player typed another start (M10 `/review`). No answers, so no mail; nothing reads `changed_at` yet. Decide when M12 shows what changed. (M12)
+- **Mails after the sync's commit are not isolated** (M10 `/review`): if sending throws (queue down), the remaining mails are lost and a "possibly cancelled" flag never retries; the same for the yearly child refresh. Accepted for now: the queue is the database. (M15)
+
+- **A changed URL that another event already holds aborts the night** (M10 Slice 8): if an event found by guid gets a new `official_url` that an older player event already has, the unique key on `official_url` throws and the whole sync rolls back and aborts (admins are mailed). Rare; decide with Slice 11's real numbers or when M11's moderation merges events. (M11)
+
 - **Touch targets at 40px** (M09 `/review`, ui-reviewer): the kit's `Button` default and `sm` sizes are 36–40px tall, below design.md's 44px: home's row "Going?" buttons, Directions, Copy address, "+ Add a trainer", "← All events", navbar links, Filters and "Any time". Decide once (a 44px default `Button` size, or `min-h-11` where thumbs land) and apply app-wide, not button by button. (M15)
 - **`DeleteTrainerTest` flaky under `--parallel`** (M09 `/review` verify): once in three full runs it timed out at `click('Delete trainer')`, the second opening of the dialog right after Cancel; alone it passed three times out of three. Likely the reopen racing the close animation under load. Try waiting for the dialog to close (`assertMissing('[role=dialog]')`) after Cancel. (M15)
 - **Desktop footer offset** (M09 `/review`, ui-reviewer): at 1280px the footer text starts at about x=260 while the page content starts at x=106; give the footer the page's container in `PublicLayout`. (M15)
@@ -739,8 +798,8 @@ Server side: `Public\HomeController` sends `EventCardData` and `ShopFilterData` 
 - **pokedata edits after first retrieval** (website warning): time or shop changes may never reach us; the change-detection flow in M10 should not rely on them alone. (M10)
 - **Footer links** point to `#` until their pages exist: privacy and terms (M14), contact (M14), add a missing event (M11).
 - ~~**Our components into `resources/js/components/pf/`**~~: done in M05 Slice 1.
-- **Yearly `is_child` refresh**: a scheduled command on 1 January (Lisbon) that saves every child profile through the model, so `is_child` turns false for those who have aged out (`decisions.md`, M04 review). (M10, with the scheduler)
 - **Alerts as topics, and grouped reports** (Bruno's idea): outgoing change and cancellation alerts are published once per event and fanned out to going players, never stored per user; an `event_changes` log is proposed so emails can say what changed. Reports stay one row per user but are grouped by event and type in the admin list. Both are open questions in `decisions.md`. (M10, M11, M12)
 - ~~**Reports "mark handled"** (M11 scope) needs a column the data model does not have yet (e.g. `event_reports.handled_at`). Add it in M11. (M11)~~ Moot: the report feature is dropped for now (M09, decisions.md 25 Nov).
+- **Model date docblocks say `Illuminate\Support\Carbon`**, but `AppServiceProvider` sets `Date::use(CarbonImmutable::class)`, so `now()` and the date casts give `CarbonImmutable`. Larastan then refuses `$event->last_seen_at = now()`; M10 sets dates through `fill()`. Fix the `@property` types on `Event`, `Shop`, `ImportRun`, `PlayerProfile`, `User` in one go. (later)
 - **Sync must save events one by one**: `ends_at` is written by the `Event` model's `saving` hook, and mass updates (`Event::where(…)->update([...])`) skip model events (Laravel docs, Eloquent "Mass Updates"), so they would leave `ends_at` stale. (M10)
 - ~~**"Maybe" button in the styleguide**~~: relabelled "Going ✓" in M05 Slice 2.

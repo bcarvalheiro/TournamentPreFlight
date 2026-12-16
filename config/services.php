@@ -28,6 +28,11 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Nightly event import (M10): request contract in docs/pokedata.md.
+    'pokedata' => [
+        'url' => env('POKEDATA_URL', 'https://pokedata.ovh/events/api'),
+    ],
+
     // Social sign-in (M06). A relative redirect is resolved against APP_URL.
     'google' => [
         'client_id' => env('GOOGLE_CLIENT_ID'),

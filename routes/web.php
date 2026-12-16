@@ -3,6 +3,7 @@
 use App\Enums\SocialProvider;
 use App\Http\Controllers\Account\AttendanceController;
 use App\Http\Controllers\Account\PlayerProfileController;
+use App\Http\Controllers\Admin\ImportRunController;
 use App\Http\Controllers\Auth\PendingIntentController;
 use App\Http\Controllers\Auth\SocialAuthController;
 use App\Http\Controllers\Auth\WelcomeController;
@@ -38,6 +39,14 @@ Route::middleware(['auth'])->group(function () {
             ->whereNumber('event')
             ->middleware('throttle:30,1')
             ->name('events.attendance.update');
+
+        // The admin area (M10, M11): admins only (the `admin` Gate); anyone else gets 403.
+        Route::middleware('can:admin')
+            ->prefix('admin')
+            ->name('admin.')
+            ->group(function () {
+                Route::get('import-runs', [ImportRunController::class, 'index'])->name('import-runs.index');
+            });
     });
 });
 

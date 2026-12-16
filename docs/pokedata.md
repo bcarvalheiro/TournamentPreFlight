@@ -113,6 +113,14 @@ All on 18 Nov 2026, one by one with `curl`, User-Agent `Pre-Flight spike`, appro
 | 8 | website `POST`, Friendly TCG only | 100 friendlies | not saved |
 | 9 | website `POST`, all TCG (body above) | 100 events, page 0 | not saved |
 
+11 Dec 2026 (M10 Slice 11, approved by Bruno): one run of `php artisan events:sync` into a throwaway local database (`tournament_preflight_trial`), so the request went through `PokedataClient` exactly as at night.
+
+| # | Request | Result | Saved as |
+| --- | --- | --- | --- |
+| 10 | `GET /events/api/_tcg/_country/PT` (by `events:sync`) | 200; the sync created 892 events (826 casual, 50 challenge, 16 cup; no prerelease) and 41 shops | not saved (the trial database holds the import) |
+| 11 | the same, after the identical-twins rule (M10 Slice 13), into a second fresh database (`tournament_preflight_trial2`) | 200; 856 events created | not saved |
+| 10 | 26 Nov 2026: `GET /events/api/_tcg/_country/PT` (User-Agent `Pre-Flight`, approved by Bruno, M10) | 200, 848 events, 812 kept | `pt-tcg-upcoming-2026-11-26.json` |
+
 No error response was produced: invalid filters return `200` with `[]` instead of an error.
 
 ## Field mapping
@@ -131,6 +139,9 @@ No error response was produced: invalid filters return `200` with `[]` instead o
 | `shopAddress` | `street_address` | `ESTR. DE SÃO LUÍS 70, 8000-123 FARO, PORTUGAL` | Free text, format varies |
 | `city` | `city` | `Faro` | Without accents (`Portimao`, `Loule`) |
 | `leagueId` | `league` | `26062297` | The organiser's league ID; stable where shop names vary. Kept for shop matching, decided later (M04/M10) |
+| `costCents` | `cost` | `5€` → 500 | Free text read as euro cents: `5€`, `6.5`, `6,5`, `7 euros`, `5 EUR`, `€10` (decimals with `.` or `,`). Anything else (`grátis`, `5 a 10€`) and empty give `null`, never a guess. All 82 costs on kept events read on 18 Nov 2026 (M10) |
+| `district` | `state` | `Setubal` → `Setúbal` | One of the 18 districts, Madeira or Açores, accents restored; English `Lisbon`/`Azores` too. An unknown value gives `null`. All 13 states on 18 Nov 2026 known (M10) |
+| `latitude`, `longitude` | `latitude`, `longitude` | `37.0746` | Strings cast to numbers; empty gives `null`, never 0 (M10) |
 
 **Missing, and what we do instead**
 
@@ -154,12 +165,12 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 | `shop` | 850 | `DECKOUT` | yes |
 | `street_address` | 850 | `R. JOÃO PIRES PINTO 39 1º ANDAR, 8135, PORTUGAL` | yes |
 | `city` | 850 | `Almancil` | yes |
-| `state` | 850 | `Faro` | no. District; not standardised |
+| `state` | 850 | `Faro` | yes, district (accents restored; not standardised) |
 | `country_code` | 850 | `PT` | no, always `PT` (we ask for it) |
-| `latitude`, `longitude` | 850 | `37.0746`, `-7.97926` | no (see Time) |
+| `latitude`, `longitude` | 850 | `37.0746`, `-7.97926` | yes, the shop's map (M09) |
 | `league` | 850 | `26062297` | yes, leagueId |
 | `date_added` | 850 | `2026-08-23` | no. When pokedata first saw the event |
-| `cost` | 91 | `5€`, `6.5`, `7 euros`, `6,5`, `€10` | no. Free text, not used |
+| `cost` | 91 | `5€`, `6.5`, `7 euros`, `6,5`, `€10` | yes, costCents (free text parsed) |
 | `totalPlayers`, `TCaccounts`, `juniors`, `seniors`, `masters` | always `"0"` | `0` | no |
 | `postal_code`, `status`, `category`, `tournament_date`, `tournament_completed`, `Event_website`, `Third_party_registration_website` | always empty | | no |
 
@@ -187,6 +198,43 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 
 - 8 shops appear with two addresses or two sets of coordinates.
 - So shop name and city alone are not a reliable key. `leagueId` is kept as a candidate; the choice is for M04/M10.
+- **One shop, two league IDs** (M10, 26 Nov): TEMPLARS ARENA in Rio de Mouro appears under league `25092901` and league `6243605`, at the same address and coordinates. The only address with two leagues among 51 addresses and 39 leagues. Addresses are a worse key than leagues: 13 leagues show two spellings of their address (`801 r. de santa catarina, porto…, pt` / `801 rua de santa catarina…`). So the league ID is a clue for matching a shop, not its identity (`decisions.md`, 26 Nov). In practice the import keeps them as two shops (`decisions.md`, 16 Dec); Bruno asks the shop.
+
+## Same shop, same time
+
+The official locator lists two kinds of casual entry: **"Liga"** (a shop's standing league play session; in pokedata an unnamed `nonpremier TCG` with the generic locator URL, so no tournament ID) and **"Torneio Amistoso"** (a friendly tournament: named, with a tournament ID). They can share a slot: on 18 Nov, 24 times one league had 2–3 events starting at the same moment, always an unnamed, ID-less one plus one or two named ones with an ID (17 groups all casual; in 7 the named one is a League Challenge or League Cup).
+
+This comes from the locator, not from pokedata: Bruno's screenshot of the locator's Templars page (26 Nov) shows 29 Nov 15:00 three times, one Liga and two identical "Liga Casual Pokémon" friendlies, exactly as pokedata has them. Imported as they are, players would see several cards for one gathering and the headcount would split.
+
+Not every pair is a duplicate, and not every duplicate shares a start time:
+
+- **An hour apart, one outdated.** Templars, 1 Dec: tournament `26-12-000699` at 19:00 (5€) and an unnamed Liga session at 20:00. The shop's own calendar shows only 19:00, 5€; the Liga session's locator description ("Entrada 6€, 20:00–23:00") looks left over from an older schedule. Our times match each entry exactly (in December Lisbon is UTC, so the conversion cannot add an hour).
+- **Two genuine options.** Ventura Games, 28 Nov 15:00: a paid league event and a free "Learn to play Pokemon" (`26-11-008060`, cost 0), both sanctioned (Bruno).
+
+### Trial run, 11 Dec (M10 Slice 11)
+
+59 slots at one shop hold two or three events starting together (24 on 18 Nov):
+
+| Kinds in the slot (`#` = has a tournament ID) | Slots |
+| --- | --- |
+| `casual, casual` (two untitled Liga sessions) | 36 |
+| `casual, casual#` (Liga + named friendly) | 10 |
+| `casual, challenge#` | 7 |
+| `casual, casual, casual#` / `casual, casual, challenge#` | 1 each |
+| `casual, cup#` / `casual#, challenge#` / `casual#, cup#` / `casual#, casual#` | 1 each |
+
+**The untitled pairs are pokedata ghosts, not locator entries.** All 38 slots holding two untitled, ID-less events of one type are at two shops: PLAYHUB FARO (34, its daily 15:00 Liga) and PLAGUE LEGACY (4, its Saturday 10:00 Liga). Checked by hand with Bruno on PLAYHUB FARO, Sun 13 Dec 15:00: pokedata has two rows, same league `26092445`, no title, cost or tournament ID; the official locator shows one Liga card, whose page carries `EventDetailGUID=9cad5251-b21a-402a-967b-7c28cb00034d`, one of the two guids. The other (`2a0695b3-2b4a-495b-9c64-2aaf535f4c19`) is no longer on the locator. Plague Legacy, Sat 12 Dec 10:00, the same: the locator shows one Liga (beside the League Challenge), pokedata two. Likely cause: the shop re-created its series and pokedata kept the old copies (question 8). Rule: `decisions.md`, 11 Dec.
+
+**Confirmed after the rule (second run, same day, M10 Slice 13).** 856 events (892 − 38 ghosts + 2 new: one at DECKOUT, one at DRAWSTEP); no untitled twin left; the Liga + named slots unchanged (23 slots: `casual, casual#` 11, `casual, challenge#` 8, four others 1 each); every other shop's count identical. Checked by hand with Bruno: PLAYHUB FARO Fri 18 Dec 15:00 and PLAGUE LEGACY Sat 19 Dec 10:00 each have two pokedata rows, one locator card and one event here, and the locator's `EventDetailGUID` is the guid we kept. On 13 Dec we kept the ghost instead: pokedata does not list the live copy first, so the event adopts whichever twin stays (Slice 12).
+
+**Liga + named event** slots (Liga beside a friendly, Challenge or Cup) are shown as two cards by the locator itself (Plague Legacy, 12 Dec: a Liga and a League Challenge, both 10:00). Still open (`decisions.md`).
+
+
+## How far to trust it (M10 check, 26 Nov)
+
+- **Edits do arrive.** Between 18 and 26 Nov one start time changed (a League Challenge at Duelos de Honra, 29 Nov, 15:00 → 14:30) and pokedata had the new time. The website's warning ("Events are retrieved once") is not the whole story.
+- **No upcoming event disappeared** in those 8 days (0 of about 800). Either nothing was cancelled, or cancellations are not removed: question 8 below.
+- **pokedata can be more complete than the locator's own pages.** Tournament `26-12-000699` (Templars, 1 Dec 19:00, league `6243605`) is in pokedata and its official tournament page says *Sanctioned*, but the locator's page for the shop does not list it. Its official location record has no street or city, which may keep it off the shop page. We trust pokedata (Bruno, 26 Nov).
 
 ## Questions for the pokedata.ovh author
 
@@ -196,5 +244,6 @@ All values are strings, including coordinates and counts. 850 events on 18 Nov 2
 4. A bare `_tcg` returns VG and GO events too. Is that intended? Could the API accept a friendly option like the website's `ftcg` (for example `_tcg/cups/challenges/pre/ftcg`)?
 5. What `type` and `product` values do prereleases, and the website's `premier` and `mss` filters, have?
 6. Is `when` always the shop's local time? What happens for events in the Azores (UTC−1)?
-7. Is `guid` the official Event Locator GUID, and does it stay the same when an event is edited?
-8. When an event is cancelled or removed from the locator, does it disappear from the API or stay with a status? (`status` is always empty today.)
+7. Is `guid` the official Event Locator GUID, and does it stay the same when an event is edited? *Partly answered (11 Dec): yes, it is the locator's `EventDetailGUID` (PLAYHUB FARO, 13 Dec). Whether it survives an edit is still unknown.*
+8. When an event is cancelled or removed from the locator, does it disappear from the API or stay with a status? (`status` is always empty today.) *Seen 11 Dec: removed events can stay. PLAYHUB FARO's daily Liga and PLAGUE LEGACY's Saturday Liga appear twice, one copy no longer on the locator. Could removed events be dropped, or marked in `status`?*
+9. Tournament `26-12-000699` (Templars Arena Lisboa, 1 Dec 2026) is in the API and sanctioned on its official page, but the official locator's page for the shop does not show it. Have you seen this before? Is one shop under two league IDs (`25092901`, `6243605`) expected?
